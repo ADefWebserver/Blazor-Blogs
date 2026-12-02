@@ -13,7 +13,6 @@
     <p>This subscription link is invalid or has expired.</p>
     <a href="/Account/Manage/Newsletter">Manage newsletter preferences</a>
 }
-</section>
 else
 {
     <h1>Newsletter preferences</h1>
@@ -31,6 +30,7 @@ else
         }
     </form>
 }
+</section>
 
 @code {
     [Parameter] public string Token { get; set; }
