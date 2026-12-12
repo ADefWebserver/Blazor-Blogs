@@ -73,6 +73,105 @@ Google site search is disabled by default. Enable **Google site search** in
 Settings to render a native GET form. User-entered terms are encoded and scoped with
 one trusted `site:` restriction derived from the configured public base URL.
 
+### Theming your site
+
+Every Blazor Blogs site can have its own look without changing any code. The example
+below is a site moved from an old DNN installation: a theme package brings back its
+script logo, colors, fonts, menu styling and pink post titles, and the accent color
+setting turns the buttons and highlights pink.
+
+![A Blazor Blogs site with a custom theme: script logo, pink accent color and post titles](Docs/screenshots/theme-example.png)
+
+There are two levels of theming, and both are done by an administrator in
+**Administration > Settings**.
+
+**1. Quick changes, no files needed**
+
+* **Theme accent color**: pick a color, or type a hex value such as `#FF0066`. It is
+  used for primary buttons, badges, highlights, the logo mark and progress bars.
+* **Application Logo**: select an image from your uploaded files to show in the top bar.
+* Click **Save changes**.
+
+**2. A theme package, for full control**
+
+A theme package is a ZIP file with a stylesheet and any images or fonts it uses.
+
+1. Create a folder with this layout:
+
+   ```text
+   theme.json
+   theme.css
+   assets/
+     logo.png
+   ```
+
+2. Describe the theme in `theme.json`. List every file in `assets/` that the stylesheet uses:
+
+   ```json
+   {
+     "name": "My Theme",
+     "slug": "my-theme",
+     "version": "1.0.0",
+     "stylesheet": "theme.css",
+     "assets": [
+       "assets/logo.png"
+     ]
+   }
+   ```
+
+3. Write `theme.css`. The simplest themes only change the `--bb-*` CSS variables that
+   the built-in styles use, and can then restyle any part of the page:
+
+   ```css
+   :root {
+       --bb-bg: #f1f6f9;           /* page background */
+       --bb-surface: #ffffff;      /* cards and panels */
+       --bb-border: #c3d4df;
+       --bb-text: #2e3d47;
+       --bb-muted: #4c6171;
+       --bb-link: #3e81b5;
+       --bb-link-hover: #dd0000;
+       --bb-radius: 10px;
+   }
+
+   body, .bb-app h1, .bb-app h2 {
+       font-family: Verdana, Arial, Helvetica, sans-serif;
+   }
+
+   /* show an image from the package as the top-bar logo
+      (the img is only rendered once an Application Logo is set in Settings) */
+   .bb-brand img {
+       content: url("assets/logo.png");
+       max-height: 64px;
+   }
+
+   /* color post titles with the accent color chosen in Settings */
+   .post-card h2 a {
+       color: var(--bb-accent);
+   }
+   ```
+
+   Other variables you can set are `--bb-meta`, `--bb-input-border`, `--bb-shadow`,
+   `--bb-control-radius`, `--bb-danger`, `--bb-warning`, `--bb-success` and
+   `--bb-admin-bg`. Use your browser's developer tools to find the `bb-` class names
+   of anything else you want to restyle (for example `.bb-topbar`, `.bb-primary-nav`
+   and `.post-card`).
+
+4. Zip the **contents** of the folder, so `theme.json` and `theme.css` sit at the root
+   of the ZIP rather than inside a subfolder.
+5. In **Settings > Theme packages**, choose the ZIP and click **Import**.
+6. Click **Preview** to check the theme's colors, fonts and top bar on a private,
+   administrator-only page. The preview page doesn't show your posts, so rules for
+   pages such as the post list only show once the theme is active. When it looks right,
+   go back to Settings and click **Activate**. You can **Deactivate** at any time.
+
+Themes are stored with your uploaded content, so when `Storage:UserContentPath` is
+configured (Aspire and Deploy to Azure installations set it for you) they stay active
+through upgrades and clean deployments. See [Backups and user content](#backups-and-user-content). To go back to the built-in look, click **Deactivate**. To change a theme,
+raise its `version`, import the new ZIP and activate it.
+
+The rules the server enforces on theme packages are listed below.
+
 ### Theme packages
 
 Theme packages are administrator-only ZIP archives containing exactly:
