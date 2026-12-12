@@ -1,8 +1,6 @@
 @using BlazorBlogs.Data
 @using BlazorBlogs.Data.Models
-@using Microsoft.AspNetCore.Antiforgery
 @inject IThemePackageService Themes
-@inject IAntiforgery Antiforgery
 @inject ILogger<ThemeManager> Logger
 
 <section class="settings-card" aria-labelledby="theme-packages-heading">
@@ -18,7 +16,7 @@
           method="post"
           enctype="multipart/form-data"
           data-api-method="POST">
-        <input type="hidden" name="@AntiforgeryFieldName" value="@AntiforgeryToken" />
+        <AntiforgeryToken />
         <label for="theme-archive">Theme archive (.zip, maximum 10 MiB)</label>
         <div class="bb-inline-actions">
             <input id="theme-archive" class="form-control" type="file" name="archive"
@@ -77,7 +75,7 @@
                                     {
                                         <form class="theme-api-form" action="/api/themes/deactivate"
                                               method="post" data-api-method="POST">
-                                            @AntiforgeryInput
+                                            <AntiforgeryToken />
                                             <button class="btn btn-warning" type="submit">Deactivate</button>
                                         </form>
                                     }
@@ -86,13 +84,13 @@
                                         <form class="theme-api-form"
                                               action="@($"/api/themes/{package.ThemePackageId:D}/activate")"
                                               method="post" data-api-method="POST">
-                                            @AntiforgeryInput
+                                            <AntiforgeryToken />
                                             <button class="btn btn-primary" type="submit">Activate</button>
                                         </form>
                                         <form class="theme-api-form"
                                               action="@($"/api/themes/{package.ThemePackageId:D}")"
                                               method="post" data-api-method="DELETE">
-                                            @AntiforgeryInput
+                                            <AntiforgeryToken />
                                             <button class="btn btn-danger" type="submit">Delete</button>
                                         </form>
                                     }
@@ -107,31 +105,11 @@
 </section>
 
 @code {
-    [CascadingParameter]
-    private HttpContext HttpContext { get; set; } = default!;
-
     private IReadOnlyList<ThemePackage> _packages;
     private Guid? _activePackageId;
-    private string AntiforgeryToken { get; set; } = "";
-    private string AntiforgeryFieldName { get; set; } = "__RequestVerificationToken";
-    private RenderFragment AntiforgeryInput => builder =>
-    {
-        builder.OpenElement(0, "input");
-        builder.AddAttribute(1, "type", "hidden");
-        builder.AddAttribute(2, "name", AntiforgeryFieldName);
-        builder.AddAttribute(3, "value", AntiforgeryToken);
-        builder.CloseElement();
-    };
 
     protected override async Task OnInitializedAsync()
     {
-        if (HttpContext is not null)
-        {
-            var token = Antiforgery.GetAndStoreTokens(HttpContext);
-            AntiforgeryToken = token.RequestToken ?? "";
-            AntiforgeryFieldName = token.FormFieldName ?? "__RequestVerificationToken";
-        }
-
         try
         {
             _packages = await Themes.ListAsync();
