@@ -17,7 +17,10 @@
     <nav class="bb-primary-nav" aria-label="Primary navigation">
         <NavLink href="/" Match="NavLinkMatch.All">Blog</NavLink>
         <NavLink href="filedownloads">Downloads</NavLink>
-        <NavLink href="Account/Manage/Newsletter">Newsletter</NavLink>
+        @if (NewsletterEnabled)
+        {
+            <NavLink href="Account/Manage/Newsletter">Newsletter</NavLink>
+        }
         <AuthorizeView Roles="Administrators">
             <Authorized>
                 <NavLink href="administration">Administration</NavLink>
@@ -33,4 +36,5 @@
 @code {
     [Parameter] public string ApplicationName { get; set; }
     [Parameter] public string ApplicationLogo { get; set; }
+    [Parameter] public bool NewsletterEnabled { get; set; } = true;
 }

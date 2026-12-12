@@ -44,6 +44,7 @@ namespace BlazorBlogs.Data
                 ApplicationHeaderEditorMode = Get("ApplicationHeaderEditorMode", string.IsNullOrWhiteSpace(Get("ApplicationHeader")) ? "Rich" : "Raw"),
                 SiteBaseUrl = Get("SiteBaseUrl"),
                 GoogleSiteSearchEnabled = GetBoolean("GoogleSiteSearchEnabled"),
+                NewsletterEnabled = GetBoolean("NewsletterEnabled", true),
                 ThemeAccentColor = Get("ThemeAccentColor", ThemeDefaults.AccentColor),
                 DisqusEnabled = Get("DisqusEnabled"),
                 DisqusShortName = Get("DisqusShortName"),

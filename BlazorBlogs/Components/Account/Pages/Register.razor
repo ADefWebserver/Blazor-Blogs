@@ -44,10 +44,13 @@
                 <label for="Input.ConfirmPassword">Confirm Password</label>
                 <ValidationMessage For="() => Input.ConfirmPassword" class="text-danger" />
             </div>
-            <div class="form-check mb-3">
-                <InputCheckbox @bind-Value="Input.SubscribeToNewsletter" id="subscribe-to-newsletter" class="darker-border-checkbox form-check-input" />
-                <label for="subscribe-to-newsletter" class="form-check-label">Email me the newsletter</label>
-            </div>
+            @if (newsletterEnabled)
+            {
+                <div class="form-check mb-3">
+                    <InputCheckbox @bind-Value="Input.SubscribeToNewsletter" id="subscribe-to-newsletter" class="darker-border-checkbox form-check-input" />
+                    <label for="subscribe-to-newsletter" class="form-check-label">Email me the newsletter</label>
+                </div>
+            }
             <button type="submit" class="w-100 btn btn-lg btn-primary">Register</button>
         </EditForm>
     </div>
@@ -62,6 +65,7 @@
 
 @code {
     private IEnumerable<IdentityError> identityErrors;
+    private bool newsletterEnabled = true;
 
     [SupplyParameterFromForm]
     private InputModel Input { get; set; }
@@ -77,6 +81,7 @@
     protected override async Task OnInitializedAsync()
     {
         Input ??= new();
+        newsletterEnabled = (await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled;
         if (!await IsRegistrationAllowedAsync())
         {
             RedirectManager.RedirectToWithStatus("Account/Login", "Registration is closed", HttpContext);
@@ -91,7 +96,8 @@
         }
 
         var user = CreateUser();
-        user.NewsletterSubscriber = Input.SubscribeToNewsletter;
+        user.NewsletterSubscriber = Input.SubscribeToNewsletter
+            && (await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled;
 
         await UserStore.SetUserNameAsync(user, Input.Email, CancellationToken.None);
         var emailStore = GetEmailStore();

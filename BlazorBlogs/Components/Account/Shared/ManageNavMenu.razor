@@ -2,6 +2,7 @@
 @using BlazorBlogs.Data
 
 @inject SignInManager<ApplicationUser> SignInManager
+@inject GeneralSettingsState GeneralSettingsState
 
 <ul class="nav nav-pills flex-column account-nav">
     <li class="nav-item">
@@ -10,9 +11,12 @@
     <li class="nav-item">
         <NavLink class="nav-link" href="Account/Manage/Email">Email</NavLink>
     </li>
-    <li class="nav-item">
-        <NavLink class="nav-link" href="Account/Manage/Newsletter">Newsletter</NavLink>
-    </li>
+    @if (GeneralSettingsState.Current.NewsletterEnabled)
+    {
+        <li class="nav-item">
+            <NavLink class="nav-link" href="Account/Manage/Newsletter">Newsletter</NavLink>
+        </li>
+    }
     <li class="nav-item">
         <NavLink class="nav-link" href="Account/Manage/ChangePassword">Password</NavLink>
     </li>

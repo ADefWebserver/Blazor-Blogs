@@ -1,7 +1,5 @@
 @using BlazorBlogs.Data
 @inject IToastService ToastService
-@inject GeneralSettingsService GeneralSettingsService
-@inject SiteUrlService SiteUrlService
 @inject NavigationManager NavigationManager
 @inherits OwningComponentBase
 
@@ -95,7 +93,7 @@ else
             || settings.SecretKey.StartsWith("rk_test_", StringComparison.OrdinalIgnoreCase);
         var general = await ScopedServices.GetRequiredService<GeneralSettingsService>().GetGeneralSettingsAsync();
         smtpConfigured = !string.IsNullOrWhiteSpace(general.SMTPServer);
-        webhookUrl = (await SiteUrlService.GetBaseUrlAsync(NavigationManager.BaseUri)) + "api/StripeWebhook";
+        webhookUrl = (await ScopedServices.GetRequiredService<SiteUrlService>().GetBaseUrlAsync(NavigationManager.BaseUri)) + "api/StripeWebhook";
         settings.SecretKey = "";
         settings.WebhookSecret = "";
     }

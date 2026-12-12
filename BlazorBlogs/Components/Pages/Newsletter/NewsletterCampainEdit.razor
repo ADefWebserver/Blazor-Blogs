@@ -10,6 +10,7 @@
 @inject SiteUrlService SiteUrlService
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
+@inject IToastService ToastService
 
 @if (ShowCampainEditPopup)
 {
@@ -203,6 +204,12 @@
     {
         if (Sending || SelectedNewslettersCampain is null)
             return;
+
+        if (!(await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled)
+        {
+            ToastService.ShowError("The newsletter is turned off in Settings. Turn it on to send campaigns.");
+            return;
+        }
 
         Lease = SendRegistry.TryBegin(SelectedNewslettersCampain.Id);
         if (Lease is null)

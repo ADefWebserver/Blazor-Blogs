@@ -4,29 +4,40 @@
 @inject IdentityUserAccessor UserAccessor
 @inject UserManager<ApplicationUser> UserManager
 @inject NewsletterSubscriptionService Subscriptions
+@inject GeneralSettingsService GeneralSettingsService
 
 <PageTitle>Newsletter</PageTitle>
 <h3>Newsletter</h3>
 <p>Email: @user.Email</p>
 <p>You are currently <strong>@(user.NewsletterSubscriber ? "subscribed" : "unsubscribed")</strong>.</p>
+@if (!newsletterEnabled)
+{
+    <p class="bb-muted">The newsletter is turned off for this site.</p>
+}
 
-<form method="post" @onsubmit="SubmitAsync" @formname="newsletter-account">
-    <AntiforgeryToken />
-    <button class="btn btn-primary" type="submit" name="Action" value="toggle">
-        @(user.NewsletterSubscriber ? "Unsubscribe" : "Subscribe")
-    </button>
-</form>
+@if (newsletterEnabled || user.NewsletterSubscriber)
+{
+    <form method="post" @onsubmit="SubmitAsync" @formname="newsletter-account">
+        <AntiforgeryToken />
+        <button class="btn btn-primary" type="submit" name="Action" value="toggle">
+            @(user.NewsletterSubscriber ? "Unsubscribe" : "Subscribe")
+        </button>
+    </form>
+}
 
 @code {
     [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
     [SupplyParameterFromForm(FormName = "newsletter-account")]
     private string Action { get; set; }
     private ApplicationUser user = new();
+    private bool newsletterEnabled = true;
 
     protected override async Task OnInitializedAsync()
     {
         user = await UserAccessor.GetRequiredUserAsync(HttpContext);
-        if (Action == "toggle")
+        newsletterEnabled = (await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled;
+        // Unsubscribing always works; subscribing only while the newsletter is enabled.
+        if (Action == "toggle" && (newsletterEnabled || user.NewsletterSubscriber))
         {
             await Subscriptions.SetByUserIdAsync(
                 user.Id,
