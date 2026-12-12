@@ -95,10 +95,19 @@ public sealed class SettingsPageAndNewsletterToggleTests
         var account = ReadSource("Components", "Account", "Pages", "Manage", "Newsletter.razor");
         Assert.Contains("Action == \"toggle\" && (newsletterEnabled || user.NewsletterSubscriber)", account);
 
+        var preferences = ReadSource("Components", "Pages", "Newsletter", "NewsletterPreferences.razor");
+        Assert.Contains("Action == \"unsubscribe\" || (Action == \"subscribe\" && newsletterEnabled)", preferences);
+
         var campaign = ReadSource("Components", "Pages", "Newsletter", "NewsletterCampainEdit.razor");
-        var guard = campaign.IndexOf(".NewsletterEnabled)", StringComparison.Ordinal);
+        var lease = campaign.IndexOf("SendRegistry.TryBegin(", StringComparison.Ordinal);
+        var guard = campaign.IndexOf("!settings.NewsletterEnabled", StringComparison.Ordinal);
         var send = campaign.IndexOf("CampaignSender.SendAsync(", StringComparison.Ordinal);
-        Assert.True(guard > 0 && guard < send, "The newsletter check must run before campaigns are sent.");
+        var start = campaign.IndexOf("private async Task ProcessCampaignAsync()", StringComparison.Ordinal);
+        var firstAwait = campaign.IndexOf("await ", start, StringComparison.Ordinal);
+        Assert.Contains("if (Sending || Lease is not null || SelectedNewslettersCampain is null)", campaign);
+        Assert.True(lease > start && lease < firstAwait,
+            "The send lease must be taken before the first await so double clicks cannot overlap.");
+        Assert.True(guard > lease && guard < send, "The newsletter check must run before campaigns are sent.");
     }
 
     [Fact]
