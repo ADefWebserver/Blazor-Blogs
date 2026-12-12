@@ -77,8 +77,8 @@ one trusted `site:` restriction derived from the configured public base URL.
 
 Every Blazor Blogs site can have its own look without changing any code. The example
 below is a site moved from an old DNN installation: a theme package brings back its
-script logo, colors and fonts, and the accent color setting turns the buttons, active
-menu item and post titles pink.
+script logo, colors, fonts, menu styling and pink post titles, and the accent color
+setting turns the buttons and highlights pink.
 
 ![A Blazor Blogs site with a custom theme: script logo, pink accent color and post titles](Docs/screenshots/theme-example.png)
 
@@ -88,7 +88,7 @@ There are two levels of theming, and both are done by an administrator in
 **1. Quick changes, no files needed**
 
 * **Theme accent color**: pick a color, or type a hex value such as `#FF0066`. It is
-  used for primary buttons, the active menu item, the logo mark and progress bars.
+  used for primary buttons, badges, highlights, the logo mark and progress bars.
 * **Application Logo**: select an image from your uploaded files to show in the top bar.
 * Click **Save changes**.
 
@@ -160,8 +160,10 @@ A theme package is a ZIP file with a stylesheet and any images or fonts it uses.
 4. Zip the **contents** of the folder, so `theme.json` and `theme.css` sit at the root
    of the ZIP rather than inside a subfolder.
 5. In **Settings > Theme packages**, choose the ZIP and click **Import**.
-6. Click **Preview** to see the site with the theme before anyone else does, then click
-   **Activate**.
+6. Click **Preview** to check the theme's colors, fonts and top bar on a private,
+   administrator-only page. The preview page doesn't show your posts, so rules for
+   pages such as the post list only show once the theme is active. When it looks right,
+   go back to Settings and click **Activate**. You can **Deactivate** at any time.
 
 Themes are stored with your uploaded content, so when `Storage:UserContentPath` is
 configured (Aspire and Deploy to Azure installations set it for you) they stay active
