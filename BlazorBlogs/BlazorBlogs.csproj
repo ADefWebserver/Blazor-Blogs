@@ -25,21 +25,21 @@
 		<PackageReference Include="AngleSharp" Version="1.7.1" />
 		<PackageReference Include="Blazored.Toast" Version="4.2.1" />
 		<PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
-		<PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="11.0.0" />
-		<PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="11.0.0" />
-		<PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.0" />
-		<PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="11.0.0" />
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="11.0.1" />
+		<PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="11.0.1" />
+		<PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="11.0.1" />
+		<PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="11.0.1" />
 		<PackageReference Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="7.0.2" />
-		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.0" />
-		<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="11.0.0">
+		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="11.0.1">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
 		<PackageReference Include="NuGet.Protocol" Version="7.9.0" />
 		<PackageReference Include="Radzen.Blazor" Version="11.2.3" />
 		<PackageReference Include="Stripe.net" Version="51.0.0" />
-		<PackageReference Include="System.Drawing.Common" Version="11.0.0" />
-		<PackageReference Include="System.ServiceModel.Syndication" Version="11.0.0" />
+		<PackageReference Include="System.Drawing.Common" Version="11.0.1" />
+		<PackageReference Include="System.ServiceModel.Syndication" Version="11.0.1" />
 		<PackageReference Include="Toolbelt.Blazor.HeadElement" Version="7.3.1" />
 		<PackageReference Include="Toolbelt.Blazor.HeadElement.ServerPrerendering" Version="7.3.1" />
 		<PackageReference Include="WilderMinds.MetaWeblog" Version="5.1.3" />
