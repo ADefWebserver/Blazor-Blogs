@@ -83,12 +83,15 @@
         }
     </main>
     <aside class="home-sidebar">
-        <section class="bb-card newsletter-prompt">
-            <span class="bb-badge">Newsletter</span>
-            <h2>Stay in the loop</h2>
-            <p>Sign in to manage email updates and follow new posts.</p>
-            <a class="btn btn-primary" href="Account/Manage/Newsletter">Manage subscription</a>
-        </section>
+        @if (NewsletterEnabled)
+        {
+            <section class="bb-card newsletter-prompt">
+                <span class="bb-badge">Newsletter</span>
+                <h2>Stay in the loop</h2>
+                <p>Sign in to manage email updates and follow new posts.</p>
+                <a class="btn btn-primary" href="Account/Manage/Newsletter">Manage subscription</a>
+            </section>
+        }
         <section class="bb-card">
             <h2>Categories</h2>
             <div class="category-list">
@@ -136,6 +139,7 @@ else
     [SupplyParameterFromQuery(Name = "q")]
     public string SearchText { get; set; } = "";
     bool GoogleSiteSearchEnabled;
+    bool NewsletterEnabled = true;
     string SearchError = "";
     string ADMINISTRATION_ROLE = "Administrators";
     List<CategoryDTO> colCategorys = new List<CategoryDTO>();
@@ -172,6 +176,7 @@ else
     {
         var settings = await GeneralSettingsService.GetGeneralSettingsAsync();
         GoogleSiteSearchEnabled = settings.GoogleSiteSearchEnabled;
+        NewsletterEnabled = settings.NewsletterEnabled;
 
         if (SearchState.CurrentPage == 0)
         {

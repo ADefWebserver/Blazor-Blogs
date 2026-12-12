@@ -11,6 +11,7 @@
 @inject IHttpContextAccessor httpContextAccessor
 @inject NavigationManager NavigationManager
 @inject DisqusState DisqusState
+@inject GeneralSettingsState GeneralSettingsState
 @inherits OwningComponentBase<BlogsService>
 
 <PageTitle>@PageTitleText</PageTitle>
@@ -66,12 +67,15 @@ else
     <div class="post-content">
         @((MarkupString)SelectedBlog.BlogContent)
     </div>
-    <aside class="newsletter-prompt post-newsletter bb-card">
-        <span class="bb-badge">Newsletter</span>
-        <h2>Get new posts in your inbox</h2>
-        <p>Sign in and choose the newsletter updates you want to receive.</p>
-        <a class="btn btn-primary" href="Account/Manage/Newsletter">Manage subscription</a>
-    </aside>
+    @if (GeneralSettingsState.Current.NewsletterEnabled)
+    {
+        <aside class="newsletter-prompt post-newsletter bb-card">
+            <span class="bb-badge">Newsletter</span>
+            <h2>Get new posts in your inbox</h2>
+            <p>Sign in and choose the newsletter updates you want to receive.</p>
+            <a class="btn btn-primary" href="Account/Manage/Newsletter">Manage subscription</a>
+        </aside>
+    }
     </article>
     <BlogAdministration @ref="BlogAdministrationControl" BlogUpdated="BlogUpdatedEvent" />
 }

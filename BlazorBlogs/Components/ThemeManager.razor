@@ -1,6 +1,6 @@
 @using BlazorBlogs.Data
 @using BlazorBlogs.Data.Models
-@inject IThemePackageService Themes
+@inherits OwningComponentBase
 @inject ILogger<ThemeManager> Logger
 
 <section class="settings-card" aria-labelledby="theme-packages-heading">
@@ -107,6 +107,10 @@
 @code {
     private IReadOnlyList<ThemePackage> _packages;
     private Guid? _activePackageId;
+
+    // Resolved from this component's own scope: Settings renders several panels at once,
+    // and sharing the circuit's BlazorBlogsContext lets their queries overlap.
+    private IThemePackageService Themes => ScopedServices.GetRequiredService<IThemePackageService>();
 
     protected override async Task OnInitializedAsync()
     {

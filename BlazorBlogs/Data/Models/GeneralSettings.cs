@@ -22,6 +22,7 @@ namespace BlazorBlogs.Data.Models
         public string ApplicationHeaderEditorMode { get; set; } = "Rich";
         public string SiteBaseUrl { get; set; } = "";
         public bool GoogleSiteSearchEnabled { get; set; }
+        public bool NewsletterEnabled { get; set; } = true;
         public string ThemeAccentColor { get; set; } = ThemeDefaults.AccentColor;
         public string DisqusEnabled { get; set; }
         public string DisqusShortName { get; set; }

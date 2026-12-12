@@ -10,6 +10,7 @@
 @inject SiteUrlService SiteUrlService
 @inject NavigationManager NavigationManager
 @inject IJSRuntime JS
+@inject IToastService ToastService
 
 @if (ShowCampainEditPopup)
 {
@@ -201,13 +202,35 @@
 
     private async Task ProcessCampaignAsync()
     {
-        if (Sending || SelectedNewslettersCampain is null)
+        // Lease is set synchronously below, so a second click returns here instead of
+        // starting a concurrent query on this circuit's DbContext.
+        if (Sending || Lease is not null || SelectedNewslettersCampain is null)
             return;
 
         Lease = SendRegistry.TryBegin(SelectedNewslettersCampain.Id);
         if (Lease is null)
         {
             await RefreshAsync();
+            return;
+        }
+
+        GeneralSettings settings;
+        try
+        {
+            settings = await GeneralSettingsService.GetGeneralSettingsAsync();
+        }
+        catch
+        {
+            Lease.Dispose();
+            Lease = null;
+            throw;
+        }
+
+        if (!settings.NewsletterEnabled)
+        {
+            Lease.Dispose();
+            Lease = null;
+            ToastService.ShowError("The newsletter is turned off in Settings. Turn it on to send campaigns.");
             return;
         }
 
@@ -221,7 +244,6 @@
         var subject = Subject;
         var content = Content;
         var baseUrl = BaseUrl;
-        var settings = await GeneralSettingsService.GetGeneralSettingsAsync();
 
         await SetSendingAsync(true);
         try

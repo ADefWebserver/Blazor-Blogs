@@ -1,6 +1,7 @@
 @page "/newsletter/preferences/{Token}"
 @attribute [ExcludeFromInteractiveRouting]
 @inject NewsletterSubscriptionService Subscriptions
+@inject GeneralSettingsService GeneralSettingsService
 @using BlazorBlogs.Data
 @using BlazorBlogs.Data.Models
 
@@ -18,17 +19,24 @@ else
     <h1>Newsletter preferences</h1>
     <p>@MaskedEmail</p>
     <p>You are currently <strong>@(user.NewsletterSubscriber == true ? "subscribed" : "unsubscribed")</strong>.</p>
-    <form method="post" @onsubmit="SubmitAsync" @formname="newsletter-preferences">
-        <AntiforgeryToken />
-        @if (user.NewsletterSubscriber == true)
-        {
-            <button class="btn btn-primary" type="submit" name="Action" value="unsubscribe">Unsubscribe</button>
-        }
-        else
-        {
-            <button class="btn btn-primary" type="submit" name="Action" value="subscribe">Resubscribe</button>
-        }
-    </form>
+    @if (!newsletterEnabled)
+    {
+        <p>The newsletter is turned off for this site.</p>
+    }
+    @if (user.NewsletterSubscriber == true || newsletterEnabled)
+    {
+        <form method="post" @onsubmit="SubmitAsync" @formname="newsletter-preferences">
+            <AntiforgeryToken />
+            @if (user.NewsletterSubscriber == true)
+            {
+                <button class="btn btn-primary" type="submit" name="Action" value="unsubscribe">Unsubscribe</button>
+            }
+            else
+            {
+                <button class="btn btn-primary" type="submit" name="Action" value="subscribe">Resubscribe</button>
+            }
+        </form>
+    }
 }
 </section>
 
@@ -38,6 +46,7 @@ else
     private string Action { get; set; }
     private AspNetUsers user;
     private string MaskedEmail;
+    private bool newsletterEnabled = true;
 
     protected override async Task OnInitializedAsync()
     {
@@ -45,7 +54,10 @@ else
         if (user is null)
             return;
 
-        if (Action is "subscribe" or "unsubscribe")
+        newsletterEnabled = (await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled;
+
+        // Unsubscribing always works; resubscribing only while the newsletter is enabled.
+        if (Action == "unsubscribe" || (Action == "subscribe" && newsletterEnabled))
         {
             await Subscriptions.SetByTokenAsync(
                 Token,

@@ -21,7 +21,8 @@
 {
     <div class="bb-app" style="--bb-accent: @SafeAccentColor">
         <TopBar ApplicationName="@objGeneralSettings.ApplicationName"
-                ApplicationLogo="@objGeneralSettings.ApplicationLogo" />
+                ApplicationLogo="@objGeneralSettings.ApplicationLogo"
+                NewsletterEnabled="@objGeneralSettings.NewsletterEnabled" />
         <main class="bb-public-main">
             @if (objGeneralSettings.ApplicationHeaderEnabled
                 && HasApplicationHeaderContent(objGeneralSettings.ApplicationHeader))

@@ -111,6 +111,19 @@
                         </td>
                     </tr>
                     <tr>
+                        <td><label for="newsletter-enabled">Enable newsletter</label></td>
+                        <td>
+                            <select id="newsletter-enabled"
+                                    aria-label="Enable newsletter"
+                                    class="form-control"
+                                    @bind="NewsletterEnabledValue">
+                                <option value="True">True</option>
+                                <option value="False">False</option>
+                            </select>
+                            <small class="bb-muted">When False, newsletter links, sign-up prompts and the registration opt-in are hidden, campaigns cannot be sent, and subscribers can still unsubscribe.</small>
+                        </td>
+                    </tr>
+                    <tr>
                         <td><label for="theme-accent">Theme accent color</label></td>
                         <td>
                             <div class="bb-color-field">
@@ -315,6 +328,12 @@
         set => objGeneralSettings.GoogleSiteSearchEnabled =
             string.Equals(value, "True", StringComparison.OrdinalIgnoreCase);
     }
+    string NewsletterEnabledValue
+    {
+        get => objGeneralSettings.NewsletterEnabled ? "True" : "False";
+        set => objGeneralSettings.NewsletterEnabled =
+            string.Equals(value, "True", StringComparison.OrdinalIgnoreCase);
+    }
     private FileSelector FileManagerControl;
     private HtmlEditor ApplicationHeaderEditor;
     private HtmlEditorMode ApplicationHeaderEditorMode;
@@ -447,6 +466,9 @@
         await _GeneralSettingsService.SetSettingAsync(
             "GoogleSiteSearchEnabled",
             objGeneralSettings.GoogleSiteSearchEnabled.ToString());
+        await _GeneralSettingsService.SetSettingAsync(
+            "NewsletterEnabled",
+            objGeneralSettings.NewsletterEnabled.ToString());
 
         objGeneralSettings.ApplicationHeader ??= "";
         if (!HasContent(objGeneralSettings.ApplicationHeader))
