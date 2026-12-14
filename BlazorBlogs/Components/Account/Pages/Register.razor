@@ -80,7 +80,9 @@
 
     protected override async Task OnInitializedAsync()
     {
-        Input ??= new();
+        // A fresh form (GET) starts with the newsletter box ticked, so new sign-ups are
+        // subscribed unless they untick it. A posted form keeps what the visitor chose.
+        Input ??= new() { SubscribeToNewsletter = true };
         newsletterEnabled = (await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled;
         if (!await IsRegistrationAllowedAsync())
         {
