@@ -11,6 +11,7 @@
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<ExternalLogin> Logger
 @inject GeneralSettingsService GeneralSettingsService
+@inject NewsletterSubscriptionService NewsletterSubscriptions
 
 <PageTitle>External login</PageTitle>
 
@@ -161,7 +162,9 @@
         var emailStore = GetEmailStore();
         user.DisplayName = externalLoginInfo.Principal.FindFirstValue(ClaimTypes.Name) ?? "";
         user.EmailConfirmed = true;
-        user.NewsletterSubscriber = false;
+        // New Google sign-ups are subscribed to the newsletter while it is enabled;
+        // they can unsubscribe from Manage account > Newsletter or any newsletter email.
+        user.NewsletterSubscriber = (await GeneralSettingsService.GetGeneralSettingsAsync()).NewsletterEnabled;
 
         await UserStore.SetUserNameAsync(user, email, CancellationToken.None);
         await emailStore.SetEmailAsync(user, email, CancellationToken.None);
@@ -182,6 +185,10 @@
         Logger.LogInformation(
             "User created an account using {LoginProvider} provider.",
             externalLoginInfo.LoginProvider);
+        if (user.NewsletterSubscriber)
+        {
+            await NewsletterSubscriptions.LogSourceAsync(user.Id, "GoogleSignIn", true);
+        }
         await SignInManager.SignInAsync(user, isPersistent: false, externalLoginInfo.LoginProvider);
         RedirectManager.RedirectTo(ReturnUrl);
     }
