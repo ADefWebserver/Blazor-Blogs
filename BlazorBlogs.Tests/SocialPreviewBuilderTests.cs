@@ -181,6 +181,26 @@ public sealed class SocialPreviewBuilderTests
         Assert.Contains("Status404NotFound", source, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ViewBlogPost_LogsEachViewedPostOnceInteractively()
+    {
+        var source = File.ReadAllText(Path.Combine(
+            FindRepositoryRoot(),
+            "BlazorBlogs",
+            "Components",
+            "Pages",
+            "ViewBlogPost.razor"));
+
+        var afterRender = source.IndexOf("OnAfterRenderAsync(bool firstRender)", StringComparison.Ordinal);
+        var guard = source.IndexOf("if (LoggedBlogId != SelectedBlog.BlogId)", StringComparison.Ordinal);
+        var log = source.IndexOf("await LogAction($\"View Blog #{SelectedBlog.BlogId}\");", StringComparison.Ordinal);
+
+        Assert.True(afterRender >= 0 && guard > afterRender && log > guard,
+            "Views must be logged after an interactive render, once per viewed post.");
+        Assert.Contains("LoggedBlogId = SelectedBlog.BlogId;", source, StringComparison.Ordinal);
+        Assert.Contains("Service.CreateLogAsync(", source, StringComparison.Ordinal);
+    }
+
     private static SocialPreview Build(
         string title = "Post",
         string summary = "",
