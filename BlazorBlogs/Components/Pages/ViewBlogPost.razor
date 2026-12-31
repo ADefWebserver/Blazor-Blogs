@@ -92,6 +92,7 @@ else
     System.Security.Claims.ClaimsPrincipal CurrentUser;
     bool UserIsAdminOfBlogPost = false;
     bool PostNotFound = false;
+    int LoggedBlogId;
     SocialPreview CurrentPreview;
     string PageTitleText => CurrentPreview?.Title ?? (PostNotFound ? "Post not found" : "Blog post");
 
@@ -183,6 +184,14 @@ else
     {
         if (SelectedBlog.BlogId > 0)
         {
+            // OnAfterRenderAsync only runs interactively, so prerendering does not
+            // double count a view; navigating to another post logs that post too.
+            if (LoggedBlogId != SelectedBlog.BlogId)
+            {
+                LoggedBlogId = SelectedBlog.BlogId;
+                await LogAction($"View Blog #{SelectedBlog.BlogId}");
+            }
+
             string url = CurrentPreview?.CanonicalUrl.AbsoluteUri ??
                 NavigationManager.ToAbsoluteUri($"ViewBlogPost/{BlogPostId}").AbsoluteUri;
 
@@ -217,6 +226,19 @@ else
                 catch (InvalidOperationException) { }
             }
         }
+    }
+
+    private async Task LogAction(string strAction)
+    {
+        var user = (await authenticationStateTask).User;
+
+        await Service.CreateLogAsync(new BlazorBlogs.Data.Models.Logs
+        {
+            LogDate = DateTime.Now,
+            LogAction = strAction,
+            LogUserName = user.Identity?.Name ?? "",
+            LogIpaddress = httpContextAccessor.HttpContext?.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1"
+        });
     }
 
     async Task EditBlog()
