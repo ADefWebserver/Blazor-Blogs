@@ -17,7 +17,10 @@ public sealed class McpToolCatalogTests
         "list_campaigns", "get_campaign",
         "list_media", "get_upload",
         "list_downloads", "get_download",
-        "list_purchases", "get_purchase"
+        "list_purchases", "get_purchase",
+        "get_settings", "test_stripe_connection",
+        "list_users", "get_user",
+        "list_themes", "get_theme", "list_logs"
     ];
 
     private static readonly string[] OtherTools =
@@ -29,7 +32,12 @@ public sealed class McpToolCatalogTests
         "create_campaign", "request_campaign_test", "request_campaign_send", "send_campaign_batch",
         "create_media_folder", "request_delete_media", "create_upload_link",
         "update_download", "request_delete_download",
-        "request_resend_purchase"
+        "request_resend_purchase",
+        "request_update_site_settings", "request_test_email",
+        "request_update_google_signin", "request_update_payments",
+        "request_create_user", "request_update_user", "request_delete_user",
+        "request_activate_theme", "request_deactivate_theme", "request_delete_theme",
+        "request_clear_logs"
     ];
 
     [Fact]
@@ -39,6 +47,7 @@ public sealed class McpToolCatalogTests
         await using var assistant = await host.ConnectAsync();
         await using var reader = await host.ConnectAsync(McpAccess.ReadOnly);
 
+        Assert.Equal(54, ReadTools.Length + OtherTools.Length);
         Assert.Equal(ReadTools.Concat(OtherTools).Order(), (await assistant.ListToolNamesAsync()).Order());
         Assert.Equal(ReadTools.Order(), (await reader.ListToolNamesAsync()).Order());
     }

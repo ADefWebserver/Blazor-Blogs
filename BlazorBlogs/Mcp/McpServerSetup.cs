@@ -29,7 +29,11 @@ public static class McpServerSetup
         typeof(MediaTools),
         typeof(DownloadTools),
         typeof(PurchaseTools),
-        typeof(UploadTools)
+        typeof(UploadTools),
+        typeof(SettingsTools),
+        typeof(UserTools),
+        typeof(ThemeTools),
+        typeof(LogTools)
     ];
 
     private const long MaxRequestBytes = 2 * 1024 * 1024;
@@ -71,11 +75,23 @@ public static class McpServerSetup
         services.AddRequestAction<DeleteMediaAction>("delete_media");
         services.AddRequestAction<DeleteDownloadAction>("delete_download");
         services.AddRequestAction<ResendPurchaseAction>("resend_purchase");
+        services.AddRequestAction<UpdateSiteSettingsAction>("update_site_settings");
+        services.AddRequestAction<TestEmailAction>("test_email");
+        services.AddRequestAction<UpdateGoogleSignInAction>("update_google_signin");
+        services.AddRequestAction<UpdatePaymentsAction>("update_payments");
+        services.AddRequestAction<CreateUserAction>("create_user");
+        services.AddRequestAction<UpdateUserAction>("update_user");
+        services.AddRequestAction<DeleteUserAction>("delete_user");
+        services.AddRequestAction<ActivateThemeAction>("activate_theme");
+        services.AddRequestAction<DeactivateThemeAction>("deactivate_theme");
+        services.AddRequestAction<DeleteThemeAction>("delete_theme");
+        services.AddRequestAction<ClearLogsAction>("clear_logs");
         services.AddSingleton<HtmlContentGuard>();
         services.AddScoped<ContentAdministrationService>();
         services.AddScoped<CampaignDispatchService>();
         services.AddScoped<MediaLibraryService>();
         services.AddScoped<DownloadAdministrationService>();
+        services.AddScoped<SettingsUpdateService>();
 
         // Not a default scheme: pages and controllers ignore the token, and /mcp ignores the cookie
         authenticationBuilder.AddScheme<AuthenticationSchemeOptions, McpTokenHandler>(McpTokenHandler.SchemeName, null);

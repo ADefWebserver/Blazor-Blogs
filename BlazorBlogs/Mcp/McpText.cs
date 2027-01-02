@@ -1,10 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace BlazorBlogs.Mcp;
 
 /// <summary>How tools return texts and dates.</summary>
-public static class McpText
+public static partial class McpText
 {
     public const int PartLength = 30_000;
     private const int ListLength = 200;
@@ -82,6 +83,13 @@ public static class McpText
         var dot = domain.LastIndexOf('.');
         return $"{(at > 0 ? address[..1] : "")}***@{(domain.Length > 0 ? domain[..1] : "")}***{(dot > 0 ? domain[dot..] : "")}";
     }
+
+    /// <summary>Hides every address in a text, for example in a line of the log.</summary>
+    public static string HideAddresses(string text) =>
+        text is null ? null : AddressPattern().Replace(text, x => HideAddress(x.Value));
+
+    [GeneratedRegex(@"[^\s@<>""'(),;:\[\]]+@[^\s@<>""'(),;:\[\]]+")]
+    private static partial Regex AddressPattern();
 
     // Does not cut an emoji in two
     private static int KeepPairs(string text, int offset, int length) =>

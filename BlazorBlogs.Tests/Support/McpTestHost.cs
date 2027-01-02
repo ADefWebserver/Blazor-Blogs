@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using BlazorBlogs.Data;
 using BlazorBlogs.Data.Models;
 using BlazorBlogs.Mcp;
@@ -290,7 +291,35 @@ internal sealed class TestAssistant(McpClient client, McpTokenCreated token) : I
         var result = await client.CallToolAsync(tool, values, cancellationToken: ct);
         var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content));
         Assert.Null(result.StructuredContent);
-        return new ToolReply(result.IsError == true, text.Text);
+        var reply = new ToolReply(result.IsError == true, text.Text);
+        CheckNames(tool, reply.Json);
+        return reply;
+    }
+
+    // No tool returns a secret. These four only say whether one is set.
+    private static readonly string[] StateNames =
+        ["smtpPasswordState", "googleClientSecretState", "stripeSecretKeyState", "stripeWebhookSecretState"];
+
+    private static void CheckNames(string tool, JsonElement json)
+    {
+        if (json.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in json.EnumerateArray())
+                CheckNames(tool, item);
+        }
+        else if (json.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in json.EnumerateObject())
+            {
+                if (StateNames.Contains(property.Name))
+                    Assert.Contains(property.Value.GetString(), new[] { "set", "not set" });
+                else
+                    Assert.False(
+                        Regex.IsMatch(property.Name, "password|secret|apikey|token", RegexOptions.IgnoreCase),
+                        $"{tool} returns {property.Name}.");
+                CheckNames(tool, property.Value);
+            }
+        }
     }
 
     /// <summary>Calls a tool that must succeed.</summary>

@@ -378,19 +378,7 @@
                 ? HtmlEditorMode.Source
                 : HtmlEditorMode.Design;
 
-        switch (objGeneralSettings.SMTPAuthendication.Trim())
-        {
-            case "":
-            case "0":
-                SMTPAuthentication = "Anonymous";
-                break;
-            case "1":
-                SMTPAuthentication = "Basic";
-                break;
-            case "2":
-                SMTPAuthentication = "NTLM";
-                break;
-        }
+        SMTPAuthentication = SettingsUpdateService.GetAuthenticationName(objGeneralSettings.SMTPAuthendication);
     }
 
     void SelectLogo()
@@ -440,35 +428,10 @@
         }
 
         objGeneralSettings.SiteBaseUrl = siteBaseUrl;
-        await _GeneralSettingsService.UpdateAllowRegistrationAsync(Convert.ToBoolean(AllowRegistration));
-        await _GeneralSettingsService.UpdateVerifiedRegistrationAsync(Convert.ToBoolean(VerifiedRegistration));
-        await _GeneralSettingsService.UpdateSMTPSecureAsync(Convert.ToBoolean(SMTPSecure));
-
-        await _GeneralSettingsService.UpdateApplicationNameAsync(objGeneralSettings.ApplicationName);
-        await _GeneralSettingsService.UpdateApplicationLogoAsync(objGeneralSettings.ApplicationLogo);
-        await _GeneralSettingsService.UpdateSMTPServerAsync(objGeneralSettings.SMTPServer);
-        await _GeneralSettingsService.UpdateSMTPUserNameAsync(objGeneralSettings.SMTPUserName);
-        await _GeneralSettingsService.UpdateSMTPPasswordAsync(objGeneralSettings.SMTPPassword);
-        await _GeneralSettingsService.UpdateSMTPFromEmailAsync(objGeneralSettings.SMTPFromEmail);
-
-        await _GeneralSettingsService.UpdateDisqusEnabledAsync(Convert.ToBoolean(DisqusEnabled));
-        await _GeneralSettingsService.UpdateDisqusShortNameAsync(objGeneralSettings.DisqusShortName);
-
-        await _GeneralSettingsService.UpdateGoogleTrackingIDAsync(objGeneralSettings.GoogleTrackingID);
         if (!Regex.IsMatch(objGeneralSettings.ThemeAccentColor ?? "", "^#[0-9A-Fa-f]{6}$"))
         {
             objGeneralSettings.ThemeAccentColor = ThemeDefaults.AccentColor;
         }
-        await _GeneralSettingsService.SetSettingAsync(
-            "ThemeAccentColor",
-            objGeneralSettings.ThemeAccentColor);
-        await _GeneralSettingsService.SetSettingAsync("SiteBaseUrl", objGeneralSettings.SiteBaseUrl);
-        await _GeneralSettingsService.SetSettingAsync(
-            "GoogleSiteSearchEnabled",
-            objGeneralSettings.GoogleSiteSearchEnabled.ToString());
-        await _GeneralSettingsService.SetSettingAsync(
-            "NewsletterEnabled",
-            objGeneralSettings.NewsletterEnabled.ToString());
 
         objGeneralSettings.ApplicationHeader ??= "";
         if (!HasContent(objGeneralSettings.ApplicationHeader))
@@ -476,32 +439,34 @@
             objGeneralSettings.ApplicationHeader = "";
         }
 
-        await _GeneralSettingsService.UpdateApplicationHeaderAsync(objGeneralSettings.ApplicationHeader);
-        await _GeneralSettingsService.SetSettingAsync(
-            "ApplicationHeaderEnabled",
-            objGeneralSettings.ApplicationHeaderEnabled.ToString());
-
         ApplicationHeaderEditorMode = ApplicationHeaderEditor.GetMode();
-        objGeneralSettings.ApplicationHeaderEditorMode =
-            ApplicationHeaderEditorMode == HtmlEditorMode.Source ? "Raw" : "Rich";
-        await _GeneralSettingsService.SetSettingAsync(
-            "ApplicationHeaderEditorMode",
-            objGeneralSettings.ApplicationHeaderEditorMode);
 
-        switch (SMTPAuthentication)
-        {
-            case "Anonymous":
-                objGeneralSettings.SMTPAuthendication = "0";
-                break;
-            case "Basic":
-                objGeneralSettings.SMTPAuthendication = "1";
-                break;
-            case "NTLM":
-                objGeneralSettings.SMTPAuthendication = "2";
-                break;
-        }
-
-        await _GeneralSettingsService.UpdateSMTPAuthenticationAsync(objGeneralSettings.SMTPAuthendication);
+        // An empty text box may be null, which would leave the stored value as it is
+        await ScopedServices.GetRequiredService<SettingsUpdateService>().ApplyAsync(
+            new SiteSettingsPatch
+            {
+                ApplicationName = objGeneralSettings.ApplicationName ?? "",
+                ApplicationLogo = objGeneralSettings.ApplicationLogo ?? "",
+                ApplicationHeaderHtml = objGeneralSettings.ApplicationHeader,
+                ApplicationHeaderEditorMode = ApplicationHeaderEditorMode == HtmlEditorMode.Source ? "Raw" : "Rich",
+                ApplicationHeaderEnabled = objGeneralSettings.ApplicationHeaderEnabled,
+                SiteBaseUrl = objGeneralSettings.SiteBaseUrl,
+                ThemeAccentColor = objGeneralSettings.ThemeAccentColor,
+                GoogleSiteSearchEnabled = objGeneralSettings.GoogleSiteSearchEnabled,
+                NewsletterEnabled = objGeneralSettings.NewsletterEnabled,
+                AllowRegistration = Convert.ToBoolean(AllowRegistration),
+                VerifiedRegistration = Convert.ToBoolean(VerifiedRegistration),
+                DisqusEnabled = Convert.ToBoolean(DisqusEnabled),
+                DisqusShortName = objGeneralSettings.DisqusShortName ?? "",
+                GoogleTrackingId = objGeneralSettings.GoogleTrackingID ?? "",
+                SmtpServer = objGeneralSettings.SMTPServer ?? "",
+                SmtpAuthentication = SMTPAuthentication,
+                SmtpSecure = Convert.ToBoolean(SMTPSecure),
+                SmtpUserName = objGeneralSettings.SMTPUserName ?? "",
+                SmtpPassword = objGeneralSettings.SMTPPassword ?? "",
+                SmtpFromEmail = objGeneralSettings.SMTPFromEmail ?? ""
+            },
+            default);
 
         objGeneralSettings = await _GeneralSettingsService.GetGeneralSettingsAsync();
         GeneralSettingsState.NotifyChanged(objGeneralSettings);
