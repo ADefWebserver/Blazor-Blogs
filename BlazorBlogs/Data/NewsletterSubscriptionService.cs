@@ -136,6 +136,30 @@ public sealed class NewsletterSubscriptionService(
                 && x.UserName == email.ToLowerInvariant(),
             cancellationToken);
 
+    /// <summary>The addresses with an error that is newer than the given log entry.</summary>
+    public async Task<IReadOnlySet<string>> GetFailedSinceAsync(
+        int campaignId,
+        int lastLogId,
+        CancellationToken cancellationToken = default)
+    {
+        var addresses = await context.NewslettersLogs
+            .AsNoTracking()
+            .Where(x => x.NewsletterCampainId == campaignId
+                && x.Id > lastLogId
+                && x.LogType.StartsWith("Error"))
+            .Select(x => x.UserName)
+            .ToListAsync(cancellationToken);
+        return addresses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The newest log entry of a campaign, or 0.</summary>
+    public async Task<int> GetLastLogIdAsync(
+        int campaignId,
+        CancellationToken cancellationToken = default) =>
+        await context.NewslettersLogs
+            .Where(x => x.NewsletterCampainId == campaignId)
+            .MaxAsync(x => (int?)x.Id, cancellationToken) ?? 0;
+
     public async Task<int> GetSentCountAsync(
         int campaignId,
         CancellationToken cancellationToken = default)

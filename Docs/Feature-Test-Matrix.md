@@ -26,7 +26,7 @@ Statuses:
 | ID | Area | Level | Preconditions / scenario | Expected result | Owner | Bucket | Status and evidence |
 |---|---|---|---|---|---|---|---|
 | C01 | Fresh install | Manual integration | Throwaway SQL database, no settings, administrator fixture | Wizard runs scripts in order, creates required rows, and lands on the usable site | Implementing developer | T09 | Pending |
-| C02 | Upgrade from 10.06.00 | Integration | Database with 10.06.00 schema and synthetic settings/user content | 10.07.00 and 10.08.00 run once, version ends at 10.08.00, data remains intact | Implementing developer | T09 | Pending; schema registration is **Automated** in `SchemaRegistrationTests` |
+| C02 | Upgrade from 10.06.00 | Integration | Database with 10.06.00 schema and synthetic settings/user content | 10.07.00, 10.08.00 and 10.09.00 run once, version ends at 10.09.00, data remains intact | Implementing developer | T09 | Pending; schema registration is **Automated** in `SchemaRegistrationTests` |
 | C03 | Upgrade retry/failure | Integration | Deliberately interrupt one synthetic schema execution | Retry is safe; later scripts do not run until the failed script succeeds; no setting/content loss | Implementing developer | T09 | Pending |
 | C04 | Blogs and paging | Browser | Anonymous session plus synthetic posts/category | List, read, previous/next, category filtering, and article navigation work | Implementing developer | T08 | Pending |
 | C05 | Blog administration | Browser | Blogger and administrator fixtures | Authorized create/edit/delete/image upload work; unauthorized edit/delete is rejected | Implementing developer | T08 | Pending |
@@ -64,12 +64,33 @@ Statuses:
 | X01 | Azure provisioning/deployment | Manual external | Repository-owner-approved throwaway resource group/subscription access | Provision, first deploy, update, persistent content, and rollback package flow succeed | Repository owner | T10 | Blocked — explicit throwaway Azure access/approval required |
 | X02 | Azure rollback/recovery | Manual external | Existing throwaway deployment plus prior clean package | Previous package restores cleanly without deleting persistent uploads/blogs/themes/downloads or changing the database | Repository owner | T10 | Blocked — depends on X01 |
 
+## Administration with an AI assistant
+
+S1 to S6 and A1 to A7 are the manual checks of the plan for this feature. They ran
+against a disposable local database with made-up data.
+
+| ID | Area | Level | Preconditions / scenario | Expected result | Owner | Bucket | Status and evidence |
+|---|---|---|---|---|---|---|---|
+| M01 | Assistants: schema and switch | Integration on SQL Server | S1 new installation, S2 upgrade from 10.08.00 with data, S3 script run twice | Version ends at 10.09.00, the feature is off, `/mcp` answers 503 before the upgrade and 404 while it is off, no data is lost | Implementing developer | T09 | **Pass** — S1, S2 and S3, 2027-01-01; `SchemaRegistrationTests`, `McpEndpointTests` |
+| M02 | Assistants: access tokens | Unit/HTTP/browser | Create, expire, revoke; demoted, locked and deleted owner; read only token | Shown once, stored as a hash, refused on the next call; a read only token sees no other tools | Implementing developer | T09 | **Pass** — `McpTokenServiceTests`, `McpEndpointTests`; page, S4 and A6, 2027-01-01 |
+| M03 | Assistants: tool catalog and limits | HTTP | List of all 54 tools, names of arguments and results, rate limits, unknown arguments | Complete and described; no argument or result carries a secret; clear errors | Implementing developer | T09 | **Automated** — `McpToolCatalogTests`, `McpToolFilterTests` |
+| M04 | Assistants: posts and categories | HTTP/browser | Create, edit with an old version, scripts in HTML, real Claude Code | The post is public; a changed post is a conflict; scripts are refused | Implementing developer | T09 | **Pass** — `HtmlContentGuardTests`, `McpContentToolTests`; A1 and A7, 2027-01-01 |
+| M05 | Assistants: approvals | HTTP/browser | Approve, reject, cancel, expire, changed since, two clicks, caller without rights | Nothing changes before approval; the action runs once; readers and anonymous visitors cannot open the pages | Implementing developer | T09 | **Pass** — `McpRequestTests`, `McpRequestActionTests`; A2, 2027-01-01 |
+| M06 | Assistants: newsletters and campaigns | HTTP/integration | 45 made-up subscribers and a local mail server; interrupted and repeated batches | Three batches, each address once; no batch without approval | Implementing developer | T09 | **Pass** — `CampaignDispatchServiceTests`; A5 with a local mail server, 2027-01-01 |
+| M07 | Assistants: media, downloads and uploads | HTTP/browser | Image, download and theme through an upload link; wrong types; second use | The file is stored once; the image shows in a post and in a newsletter email | Implementing developer | T09 | **Pass** — `McpUploadTests`, `MediaLibraryServiceTests`; A4, 2027-01-01 |
+| M08 | Assistants: purchases | HTTP/SQL Server | Send a download link again after approval | New link, old one ends, one email, clear counts | Implementing developer | T09 | **Pass** — `McpRequestActionTests`; S5, 2027-01-01 |
+| M09 | Assistants: settings, Google and payments | HTTP/browser | Change site settings, Google sign-in on and off, payments without keys, new mail server | Only sent fields change; secrets are never returned; the Google button follows without a restart | Implementing developer | T09 | **Pass** for settings and Google — `SettingsUpdateServiceTests`, `McpRequestActionTests`; browser, 2027-01-01. Payments **Automated** — same tests |
+| M10 | Assistants: users | HTTP/SQL Server | Create, change and delete; last administrator; user who has a token | Steps are reported; the last administrator stays; the token row goes with the user | Implementing developer | T09 | **Pass** — `UserAdministrationServiceTests`, `McpRequestActionTests`; S4, 2027-01-01 |
+| M11 | Assistants: themes, logs and rollback | HTTP/SQL Server | Use and remove a theme, empty the log, start 10.08.05 on the upgraded database | The look changes at once; the log is emptied; the older version works without an upgrade page | Implementing developer | T09 | **Pass** — `McpRequestActionTests`; S5 and S6, 2027-01-01 |
+| M12 | Assistants: Claude custom connector | Manual external | Public test site with HTTPS, connector with a request header | A1 and A2 work through the connector | Repository owner | T10 | Blocked — a public test site is required (A3) |
+
 ## Execution record
 
 For each run, append a concise, non-sensitive evidence line:
 
 ```text
 YYYY-MM-DD | IDs | runner/owner | result | evidence location | exception link (if any)
+2027-01-01 | M01 to M11 (S1 to S6, A1, A2, A4 to A7) | Implementing developer with Claude Code | Pass | disposable local database and mail server; tests named above | A3 not run: needs a public test site
 ```
 
 Do not put command output containing connection strings, account identifiers, email

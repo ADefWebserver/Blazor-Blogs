@@ -11,6 +11,29 @@ public sealed record DownloadFulfilmentResult(
     bool Paid, int FileId, string FileTitle, string BuyerEmail, decimal Amount,
     decimal TaxAmount, string Currency, string DownloadToken, DateTime? TokenExpiresUtc);
 
+/// <summary>What happened when the links of a purchase were sent again.</summary>
+/// <param name="Available">False if the purchase is not paid or has no address.</param>
+/// <param name="HeldBack">A link was already sent in the last 15 minutes.</param>
+public sealed record PurchaseResendResult(bool Available, int Sent, int HeldBack, int Failed)
+{
+    public static readonly PurchaseResendResult NotAvailable = new(false, 0, 0, 0);
+
+    public string Describe()
+    {
+        if (!Available)
+            return "The purchase is not available for resend.";
+
+        var parts = new List<string>();
+        if (Sent > 0)
+            parts.Add(Sent == 1 ? "1 email was sent." : $"{Sent} emails were sent.");
+        if (HeldBack > 0)
+            parts.Add($"{HeldBack} held back: a link was already sent in the last 15 minutes.");
+        if (Failed > 0)
+            parts.Add($"{Failed} failed. The log and the email settings say why.");
+        return parts.Count == 0 ? "There was nothing to send." : string.Join(" ", parts);
+    }
+}
+
 public sealed class PaidDownloadService(
     BlazorBlogsContext context,
     StripeSettingsService stripeSettings,
@@ -289,15 +312,35 @@ public sealed class PaidDownloadService(
             """, cancellationToken);
     }
 
-    public async Task ResendAsync(string email, string fallbackBaseUrl, CancellationToken cancellationToken = default)
+    /// <summary>The purchases whose links are sent again together with this one.</summary>
+    /// <returns>Empty if the purchase is not paid or has no address.</returns>
+    public async Task<IReadOnlyList<FilePurchases>> GetPurchasesToResendAsync(
+        int purchaseId, CancellationToken cancellationToken = default)
+    {
+        var purchase = await context.FilePurchases.AsNoTracking()
+            .Include(x => x.File)
+            .SingleOrDefaultAsync(x => x.Id == purchaseId, cancellationToken);
+        if (purchase?.Status != "Paid" || string.IsNullOrWhiteSpace(purchase.BuyerEmail))
+            return [];
+        return string.IsNullOrWhiteSpace(purchase.UserId)
+            ? await PaidGuestPurchases(purchase.BuyerEmail).AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken)
+            : [purchase];
+    }
+
+    private IQueryable<FilePurchases> PaidGuestPurchases(string email) => context.FilePurchases
+        .Include(x => x.File)
+        .Where(x => x.Status == "Paid" && x.UserId == null && x.BuyerEmail != null && x.BuyerEmail.ToLower() == email.Trim().ToLower());
+
+    public async Task<PurchaseResendResult> ResendAsync(
+        string email, string fallbackBaseUrl, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(email))
-            return;
+            return PurchaseResendResult.NotAvailable;
         var settings = await stripeSettings.GetAsync();
-        var purchases = await context.FilePurchases
-            .Include(x => x.File)
-            .Where(x => x.Status == "Paid" && x.UserId == null && x.BuyerEmail != null && x.BuyerEmail.ToLower() == email.Trim().ToLower())
-            .ToListAsync(cancellationToken);
+        var purchases = await PaidGuestPurchases(email).ToListAsync(cancellationToken);
+        var sent = 0;
+        var heldBack = 0;
+        var failed = 0;
 
         foreach (var purchase in purchases)
         {
@@ -319,32 +362,44 @@ public sealed class PaidDownloadService(
                 context.Entry(purchase).State = EntityState.Detached;
                 var refreshed = await context.FilePurchases.Include(x => x.File)
                     .SingleAsync(x => x.Id == purchase.Id, cancellationToken);
-                await SendReceiptAsync(refreshed, fallbackBaseUrl, cancellationToken);
+                if (await SendReceiptAsync(refreshed, fallbackBaseUrl, cancellationToken) == "")
+                    sent++;
+                else
+                    failed++;
+            }
+            else
+            {
+                heldBack++;
             }
         }
+
+        return new PurchaseResendResult(purchases.Count > 0, sent, heldBack, failed);
     }
 
-    public async Task<bool> ResendPurchaseAsync(int purchaseId, string fallbackBaseUrl, CancellationToken cancellationToken = default)
+    public async Task<PurchaseResendResult> ResendPurchaseAsync(
+        int purchaseId, string fallbackBaseUrl, CancellationToken cancellationToken = default)
     {
         var purchase = await context.FilePurchases.AsNoTracking()
             .Include(x => x.File)
             .SingleOrDefaultAsync(x => x.Id == purchaseId, cancellationToken);
         if (purchase?.Status != "Paid" || string.IsNullOrWhiteSpace(purchase.BuyerEmail))
-            return false;
+            return PurchaseResendResult.NotAvailable;
         if (string.IsNullOrWhiteSpace(purchase.UserId))
-            await ResendAsync(purchase.BuyerEmail, fallbackBaseUrl, cancellationToken);
-        else
-            await SendReceiptAsync(purchase, fallbackBaseUrl, cancellationToken);
-        return true;
+            return await ResendAsync(purchase.BuyerEmail, fallbackBaseUrl, cancellationToken);
+        return await SendReceiptAsync(purchase, fallbackBaseUrl, cancellationToken) == ""
+            ? new PurchaseResendResult(true, 1, 0, 0)
+            : new PurchaseResendResult(true, 0, 0, 1);
     }
 
-    public async Task SendReceiptAsync(
+    /// <summary>Never throws: a payment stays valid when its receipt cannot be sent.</summary>
+    /// <returns>Empty if the email was sent, otherwise the error.</returns>
+    public async Task<string> SendReceiptAsync(
         FilePurchases purchase, string fallbackBaseUrl, CancellationToken cancellationToken = default)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(purchase.BuyerEmail))
-                return;
+                return "The purchase has no email address.";
             fallbackBaseUrl ??= purchase.StripeSessionId.StartsWith("cs_live_", StringComparison.OrdinalIgnoreCase)
                 ? "https://localhost/"
                 : "http://localhost/";
@@ -361,6 +416,7 @@ public sealed class PaidDownloadService(
             {
                 await LogAsync($"Paid download receipt could not be sent: {result}", purchase.BuyerEmail, cancellationToken);
             }
+            return result ?? "";
         }
         catch (Exception ex)
         {
@@ -372,6 +428,7 @@ public sealed class PaidDownloadService(
             {
                 // Fulfilment must remain successful even when receipt delivery and logging fail.
             }
+            return ex.GetBaseException().Message;
         }
     }
 

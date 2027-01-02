@@ -1,0 +1,455 @@
+@page "/assistants"
+@layout BlazorBlogs.Components.Layout.AdminLayout
+@attribute [Authorize(Roles = "Administrators")]
+@using BlazorBlogs.Data.Models
+@using BlazorBlogs.Mcp
+@using BlazorBlogs.Mcp.Requests
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.Extensions.Options
+@using System.Security.Claims
+@inject IServiceScopeFactory Scopes
+@inject UserAdministrationService UserAdministration
+@inject McpAuditService Audit
+@inject IOptionsMonitor<McpOptions> Options
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JS
+@inject IToastService ToastService
+
+<div class="bb-page-header">
+    <div>
+        <p class="bb-muted">Administration from an AI assistant</p>
+        <h1>Assistants</h1>
+        <p>Let an assistant such as Claude write posts, prepare newsletters and ask for changes.</p>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(ErrorMessage))
+{
+    <div class="alert alert-danger" role="alert">@ErrorMessage</div>
+}
+
+<section class="settings-card" aria-labelledby="access-heading">
+    <div class="bb-section-heading">
+        <div>
+            <h2 id="access-heading">Access for assistants</h2>
+            <p>An assistant connects with an access token that you create below.</p>
+        </div>
+        <span class="bb-badge">@(IsOn ? "On" : "Off")</span>
+    </div>
+    @if (Options.CurrentValue.Disabled)
+    {
+        <div class="alert alert-warning">
+            The configuration of the host turns this off (<code>Mcp:Disabled</code>). The switch has no effect.
+        </div>
+    }
+    <div class="form-check mb-3">
+        <input id="assistants-enabled" class="form-check-input" type="checkbox"
+               checked="@Enabled" disabled="@Loading" @onchange="SwitchAsync" />
+        <label class="form-check-label" for="assistants-enabled">Assistants may use this site</label>
+    </div>
+    <p>
+        Posts and categories that an assistant writes are public at once. Everything that deletes, emails people or
+        changes users, settings or the theme waits on this website until an administrator approves it.
+    </p>
+    <div class="alert alert-info">
+        <strong>Privacy.</strong> What an assistant reads goes to the company that runs it. When you ask for them, that
+        includes names, email addresses, purchases and log lines. Lists hide most of each email address. IP addresses,
+        passwords and keys are never sent, and newsletter recipients are only counted.
+    </div>
+    <details>
+        <summary>What an assistant cannot do</summary>
+        <ul class="mt-2">
+            <li>Set passwords or keys: the password of a user, the SMTP password, the Google client secret and the Stripe keys. They would end up in the chat history.</li>
+            <li>Import from DotNetNuke, or install and upgrade the site.</li>
+            <li>Turn this access on, create access tokens, or approve its own requests.</li>
+            <li>Refund a purchase (use Stripe) or moderate comments (use Disqus).</li>
+        </ul>
+    </details>
+</section>
+
+<section class="settings-card" aria-labelledby="requests-heading">
+    <div class="bb-section-heading">
+        <div>
+            <h2 id="requests-heading">Requests</h2>
+            <p>Changes that assistants ask for. Nothing happens until you approve one.</p>
+        </div>
+        @if (Waiting > 0)
+        {
+            <span class="bb-badge">@Waiting waiting</span>
+        }
+    </div>
+    @if (Requests.Items.Count == 0)
+    {
+        <p>There are no requests.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Time (UTC)</th><th>Request</th><th>Asked by</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var request in Requests.Items)
+                    {
+                        <tr>
+                            <td>@Show(request.CreatedUtc)</td>
+                            <td><a href="@($"assistants/requests/{request.RequestId}")">@request.Summary</a></td>
+                            <td>@request.RequestedBy</td>
+                            <td>@(request.Interrupted ? "Interrupted" : request.Status)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <nav class="pager" aria-label="Request pages">
+            <button class="btn btn-secondary" disabled="@(Requests.Page == 1)" @onclick="() => RunAsync(() => LoadRequestsAsync(Requests.Page - 1))">← Newer</button>
+            <button class="btn btn-secondary" disabled="@(Requests.Page * Requests.PageSize >= Requests.Total)" @onclick="() => RunAsync(() => LoadRequestsAsync(Requests.Page + 1))">Older →</button>
+        </nav>
+    }
+</section>
+
+<section class="settings-card" aria-labelledby="uploads-heading">
+    <h2 id="uploads-heading">Uploads</h2>
+    <p>Links that assistants created for you. Open one to choose the file.</p>
+    @if (Uploads.Items.Count == 0)
+    {
+        <p>There are no uploads.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Time (UTC)</th><th>Upload</th><th>Asked by</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var upload in Uploads.Items)
+                    {
+                        <tr>
+                            <td>@Show(upload.CreatedUtc)</td>
+                            <td><a href="@($"assistants/uploads/{upload.UploadId}")">@AssistantUpload.Describe(upload)</a></td>
+                            <td>@upload.RequestedBy</td>
+                            <td>@(upload.Interrupted ? "Interrupted" : upload.Status)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <nav class="pager" aria-label="Upload pages">
+            <button class="btn btn-secondary" disabled="@(Uploads.Page == 1)" @onclick="() => RunAsync(() => LoadUploadsAsync(Uploads.Page - 1))">← Newer</button>
+            <button class="btn btn-secondary" disabled="@(Uploads.Page * Uploads.PageSize >= Uploads.Total)" @onclick="() => RunAsync(() => LoadUploadsAsync(Uploads.Page + 1))">Older →</button>
+        </nav>
+    }
+</section>
+
+<section class="settings-card" aria-labelledby="new-token-heading">
+    <div class="bb-section-heading">
+        <div>
+            <h2 id="new-token-heading">New access token</h2>
+            <p>The token acts in your name. It stops working when you are no longer an administrator.</p>
+        </div>
+    </div>
+    @if (NewToken is null)
+    {
+        <form @onsubmit="CreateAsync" @onsubmit:preventDefault>
+            <label for="token-name">Name</label>
+            <input id="token-name" class="form-control mb-3" maxlength="@McpTokenService.MaxNameLength" required
+                   placeholder="For example: Claude Code on my laptop" autocomplete="off" @bind="Name" />
+            <label for="token-access">Access</label>
+            <select id="token-access" class="form-control mb-3" @bind="Access">
+                <option value="@McpAccess.ReadOnly">Read only: look at content, settings and lists</option>
+                <option value="@McpAccess.Full">Full: also write, and ask for changes that you approve</option>
+            </select>
+            <label for="token-days">Valid for</label>
+            <select id="token-days" class="form-control mb-3" @bind="Days">
+                @foreach (var days in McpTokenService.AllowedDays)
+                {
+                    <option value="@days">@days days</option>
+                }
+            </select>
+            <button type="submit" class="btn btn-primary" disabled="@Loading">Create token</button>
+        </form>
+    }
+    else
+    {
+        <div class="alert alert-success" role="status">
+            <strong>Copy this token now.</strong> It is not stored and cannot be shown again.
+        </div>
+        <label for="new-token">Access token</label>
+        <input id="new-token" class="form-control mb-2" readonly value="@NewToken.Token" />
+        <button type="button" class="btn btn-secondary mb-3" @onclick="() => CopyAsync(NewToken.Token)">Copy token</button>
+
+        <h3>Claude Code</h3>
+        <p>Run this command in a terminal:</p>
+        <pre class="bb-assistant-code"><code>@ConnectCommand</code></pre>
+        <button type="button" class="btn btn-secondary mb-3" @onclick="() => CopyAsync(ConnectCommand)">Copy command</button>
+
+        <h3>Claude custom connector</h3>
+        <p>
+            Add a custom connector with the address <code>@EndpointUrl</code> and the request header
+            <code>Authorization</code> with the value <code>Bearer</code>, a space and the token. This needs a site that
+            can be reached from the internet.
+        </p>
+        <div class="alert alert-warning">
+            On Team and Enterprise plans, all members share the header of a connector, and so your rights on this site.
+            Use Claude Code if only you should have access.
+        </div>
+        <button type="button" class="btn btn-primary" @onclick="() => NewToken = null">I have copied it</button>
+    }
+</section>
+
+<section class="settings-card" aria-labelledby="tokens-heading">
+    <div class="bb-section-heading">
+        <div>
+            <h2 id="tokens-heading">Access tokens</h2>
+            <p>Revoke a token as soon as you no longer need it. Its waiting requests are cancelled too.</p>
+        </div>
+    </div>
+    @if (Tokens.Count == 0)
+    {
+        <p>There are no access tokens.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Name</th><th>Starts with</th><th>Administrator</th><th>Access</th><th>Expires</th><th>Last used</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var token in Tokens)
+                    {
+                        <tr>
+                            <td>@token.Name</td>
+                            <td><code>@token.Prefix</code></td>
+                            <td>@token.UserName</td>
+                            <td>@(token.Access == McpAccess.Full ? "Full" : "Read only")</td>
+                            <td>@Show(token.ExpiresUtc)</td>
+                            <td>@(token.LastUsedUtc is null ? "Never" : Show(token.LastUsedUtc))</td>
+                            <td>
+                                @if (token.RevokedUtc is not null)
+                                {
+                                    <span class="bb-badge">Revoked</span>
+                                }
+                                else if (token.ExpiresUtc <= DateTime.UtcNow)
+                                {
+                                    <span class="bb-badge">Expired</span>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-danger btn-sm" disabled="@Loading"
+                                            aria-label="@($"Revoke {token.Name}")"
+                                            @onclick="() => RevokeAsync(token)">Revoke</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section class="settings-card" aria-labelledby="activity-heading">
+    <div class="bb-section-heading">
+        <div>
+            <h2 id="activity-heading">Activity</h2>
+            <p>Changes, requests and reads of personal data. Entries are kept for @Options.CurrentValue.AuditDays days.</p>
+        </div>
+    </div>
+    @if (Activity.Items.Count == 0)
+    {
+        <p>There is no activity yet.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Time (UTC)</th><th>Administrator</th><th>Token</th><th>Tool</th><th>What</th><th>Result</th><th>IP address</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var entry in Activity.Items)
+                    {
+                        <tr>
+                            <td>@Show(entry.CreatedUtc)</td>
+                            <td>@entry.UserName</td>
+                            <td>@entry.TokenName</td>
+                            <td><code>@entry.Tool</code></td>
+                            <td>@entry.Summary</td>
+                            <td>@ShowOutcome(entry.Outcome)</td>
+                            <td>@entry.IpAddress</td>
+                            <td>
+                                @if (entry.BeforeJson is not null)
+                                {
+                                    <button type="button" class="btn btn-link btn-sm"
+                                            @onclick="() => ShowBeforeAsync(entry.AuditId)">
+                                        @(BeforeId == entry.AuditId ? "Hide old text" : "Old text")
+                                    </button>
+                                }
+                            </td>
+                        </tr>
+                        @if (BeforeId == entry.AuditId)
+                        {
+                            <tr>
+                                <td colspan="8">
+                                    <p>The content before this change:</p>
+                                    <pre class="bb-assistant-code">@Before</pre>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+        <nav class="pager" aria-label="Activity pages">
+            <button class="btn btn-secondary" disabled="@(Activity.Page == 1)" @onclick="() => RunAsync(() => LoadActivityAsync(Activity.Page - 1))">← Newer</button>
+            <button class="btn btn-secondary" disabled="@(Activity.Page * Activity.PageSize >= Activity.Total)" @onclick="() => RunAsync(() => LoadActivityAsync(Activity.Page + 1))">Older →</button>
+        </nav>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthenticationState { get; set; }
+
+    private bool Loading = true;
+    private bool Enabled;
+    private string ErrorMessage;
+    private string EndpointUrl = "";
+    private IReadOnlyList<McpTokenInfo> Tokens = [];
+    private PagedResult<McpRequestInfo> Requests = new([], 1, McpRequestService.PageSize, 0);
+    private int Waiting;
+    private PagedResult<McpUploadInfo> Uploads = new([], 1, McpUploadService.PageSize, 0);
+    private PagedResult<McpAuditEntry> Activity = new([], 1, McpAuditService.PageSize, 0);
+
+    private string Name = "";
+    private McpAccess Access = McpAccess.Full;
+    private int Days = 90;
+    private McpTokenCreated NewToken;
+
+    private long? BeforeId;
+    private string Before;
+
+    private bool IsOn => Enabled && !Options.CurrentValue.Disabled;
+    private string ConnectCommand =>
+        $"claude mcp add --transport http blazor-blogs {EndpointUrl} --header \"Authorization: Bearer {NewToken?.Token}\"";
+
+    protected override Task OnInitializedAsync() => RunAsync(async () =>
+    {
+        await WithAsync<SiteUrlService>(async x =>
+            EndpointUrl = new Uri(new Uri(await x.GetBaseUrlAsync(NavigationManager.BaseUri)), "mcp").AbsoluteUri);
+        await LoadAsync();
+    });
+
+    private async Task LoadAsync()
+    {
+        await WithAsync<GeneralSettingsService>(async x =>
+            Enabled = bool.TryParse(await x.GetSettingAsync(McpServerSetup.EnabledSetting), out var on) && on);
+        await WithAsync<McpTokenService>(async x => Tokens = await x.ListAsync());
+        await LoadRequestsAsync(1);
+        await LoadUploadsAsync(1);
+        await LoadActivityAsync(1);
+    }
+
+    private Task LoadUploadsAsync(int page) => WithAsync<McpUploadService>(async x =>
+        Uploads = await x.ListAsync(page, default));
+
+    private Task LoadRequestsAsync(int page) => WithAsync<McpRequestService>(async x =>
+    {
+        Requests = await x.ListAsync(null, null, page, default);
+        Waiting = (await x.ListAsync(McpStatus.Waiting, null, 1, default)).Total;
+    });
+
+    private async Task LoadActivityAsync(int page)
+    {
+        Activity = await Audit.ListAsync(page, default);
+        BeforeId = null;
+    }
+
+    private Task SwitchAsync(ChangeEventArgs args) => ChangeAsync(async _ =>
+    {
+        var enabled = args.Value is true;
+        await WithAsync<GeneralSettingsService>(x =>
+            x.SetSettingAsync(McpServerSetup.EnabledSetting, enabled.ToString()));
+        ToastService.ShowSuccess(enabled ? "Assistants can now connect." : "The access for assistants is off.");
+    });
+
+    private Task CreateAsync() => ChangeAsync(async userId =>
+    {
+        await WithAsync<McpTokenService>(async x => NewToken = await x.CreateAsync(userId, Name, Access, Days));
+        Name = "";
+    });
+
+    private Task RevokeAsync(McpTokenInfo token) => ChangeAsync(async _ =>
+    {
+        await WithAsync<McpTokenService>(x => x.RevokeAsync(token.TokenId));
+        ToastService.ShowSuccess($"The token \"{token.Name}\" no longer works.");
+    });
+
+    private Task ShowBeforeAsync(long auditId) => RunAsync(async () =>
+    {
+        if (BeforeId == auditId)
+        {
+            BeforeId = null;
+            return;
+        }
+
+        Before = await Audit.GetBeforeAsync(auditId, default);
+        BeforeId = auditId;
+    });
+
+    // The cookie still says "administrator" for a while after the role is taken away
+    private Task ChangeAsync(Func<string, Task> change) => RunAsync(async () =>
+    {
+        var userId = (await AuthenticationState).User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!await UserAdministration.IsActiveAdministratorAsync(userId))
+            throw new InvalidOperationException("You are no longer an administrator.");
+
+        await change(userId);
+        await LoadAsync();
+    });
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        Loading = true;
+        ErrorMessage = null;
+        try
+        {
+            await action();
+        }
+        catch (ArgumentException ex)
+        {
+            ErrorMessage = ex.Message.Split(" (Parameter '")[0];
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.GetBaseException().Message;
+        }
+        finally
+        {
+            Loading = false;
+        }
+    }
+
+    // A new scope for each step, so that the page never shows rows that it loaded earlier
+    private async Task WithAsync<T>(Func<T, Task> action)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        await action(scope.ServiceProvider.GetRequiredService<T>());
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", text);
+            ToastService.ShowSuccess("Copied.");
+        }
+        catch (JSException)
+        {
+            ToastService.ShowError("The browser did not allow copying. Select the text and copy it yourself.");
+        }
+    }
+
+    private static string Show(DateTime? utc) => utc?.ToString("yyyy-MM-dd HH:mm");
+
+    private static string ShowOutcome(string outcome) => outcome switch
+    {
+        McpAuditService.Ok => "OK",
+        McpAuditService.Started => "Result unknown",
+        _ => $"Failed: {outcome}"
+    };
+}

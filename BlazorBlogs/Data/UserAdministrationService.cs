@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace BlazorBlogs.Data;
 
@@ -69,17 +70,109 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             return null;
 
         return new UserDetails(
-            new UserSummary(
-                user.Id,
-                user.UserName,
-                user.Email,
-                user.DisplayName,
-                await users.IsInRoleAsync(user, AdministratorsRole),
-                user.EmailConfirmed,
-                user.NewsletterSubscriber),
+            GetSummary(user, await users.IsInRoleAsync(user, AdministratorsRole)),
             await users.HasPasswordAsync(user),
             await users.IsLockedOutAsync(user),
             await IsLastAdministratorAsync(users, user.Id));
+    }
+
+    /// <summary>
+    /// True if the user has the role and can sign in, read from the database. A sign-in
+    /// cookie still says "administrator" for a while after the role is taken away.
+    /// </summary>
+    public async Task<bool> IsActiveAdministratorAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(userId))
+            return false;
+
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+
+        var user = await users.FindByIdAsync(userId);
+        return user is not null
+            && user.EmailConfirmed
+            && !await users.IsLockedOutAsync(user)
+            && await users.IsInRoleAsync(user, AdministratorsRole);
+    }
+
+    /// <param name="search">A part of the user name, the address or the display name.</param>
+    public async Task<PagedResult<UserSummary>> ListAsync(
+        string search,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+
+        var rows = users.Users.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            search = search.Trim().ToLowerInvariant();
+            rows = rows.Where(x => x.UserName.ToLower().Contains(search)
+                || x.Email.ToLower().Contains(search)
+                || x.DisplayName.ToLower().Contains(search));
+        }
+
+        var items = await rows
+            .OrderBy(x => x.UserName)
+            .ThenBy(x => x.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+        var administrators = (await users.GetUsersInRoleAsync(AdministratorsRole))
+            .Select(x => x.Id)
+            .ToHashSet();
+        return new PagedResult<UserSummary>(
+            items.Select(x => GetSummary(x, administrators.Contains(x.Id))).ToList(),
+            page,
+            pageSize,
+            await rows.CountAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// Why a change would be refused, or null. Changes nothing. It is stricter than saving:
+    /// two users with the same address could not reset their passwords.
+    /// </summary>
+    /// <param name="userId">Null for a new user.</param>
+    /// <param name="userName">Only for a new user.</param>
+    public async Task<string> FindProblemAsync(
+        string userId,
+        string userName,
+        UserPatch patch,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+
+        var user = userId is null
+            ? new ApplicationUser { UserName = userName }
+            : await users.FindByIdAsync(userId);
+        if (user is null)
+            return UserNotFoundError;
+        if (userId is not null && await RemovesLastAdministratorAsync(users, user, patch))
+            return LastAdministratorError;
+
+        if (patch.Email is not null)
+        {
+            var normalized = users.NormalizeEmail(patch.Email);
+            if (await users.Users.AnyAsync(
+                x => x.NormalizedEmail == normalized && x.Id != user.Id,
+                cancellationToken))
+                return "Another user has this email address.";
+        }
+
+        foreach (var validator in users.UserValidators)
+        {
+            var result = await validator.ValidateAsync(users, user);
+            if (!result.Succeeded)
+                return GetErrors(result);
+        }
+
+        return null;
     }
 
     /// <param name="password">Null creates an account without a password.</param>
@@ -126,10 +219,15 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
         return new UserChangeResult(true, user.Id, null, applied);
     }
 
+    /// <param name="beforeSave">
+    /// Gets the stored user. If it throws, nothing is changed. Saving fails if the account
+    /// was changed after this.
+    /// </param>
     public async Task<UserChangeResult> UpdateAsync(
         string userId,
         UserPatch patch,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<UserSummary> beforeSave = null)
     {
         await ChangeLock.WaitAsync(cancellationToken);
         try
@@ -143,10 +241,9 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
                 return Refused(userId, UserNotFoundError);
 
             var isAdministrator = await users.IsInRoleAsync(user, AdministratorsRole);
-            var losesRole = isAdministrator && patch.IsAdministrator == false;
-            // An account without a confirmed address cannot sign in.
-            var losesSignIn = isAdministrator && user.EmailConfirmed && patch.EmailConfirmed == false;
-            if ((losesRole || losesSignIn) && await IsLastAdministratorAsync(users, user.Id))
+            beforeSave?.Invoke(GetSummary(user, isAdministrator));
+
+            if (await RemovesLastAdministratorAsync(users, user, patch))
                 return Refused(userId, LastAdministratorError);
 
             var subscriptionChanged = patch.NewsletterSubscriber is bool subscribed
@@ -203,9 +300,14 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             : Failed(userId, reset, []);
     }
 
+    /// <param name="beforeDelete">
+    /// Gets the stored user. If it throws, nothing is deleted. Deleting fails if the account
+    /// was changed after this.
+    /// </param>
     public async Task<UserChangeResult> DeleteAsync(
         string userId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<UserSummary> beforeDelete = null)
     {
         await ChangeLock.WaitAsync(cancellationToken);
         try
@@ -216,6 +318,8 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             var user = await users.FindByIdAsync(userId);
             if (user is null)
                 return Refused(userId, UserNotFoundError);
+
+            beforeDelete?.Invoke(GetSummary(user, await users.IsInRoleAsync(user, AdministratorsRole)));
 
             if (await IsLastAdministratorAsync(users, user.Id))
                 return Refused(userId, LastAdministratorError);
@@ -229,6 +333,17 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
         {
             ChangeLock.Release();
         }
+    }
+
+    private static async Task<bool> RemovesLastAdministratorAsync(
+        UserManager<ApplicationUser> users,
+        ApplicationUser user,
+        UserPatch patch)
+    {
+        var losesRole = patch.IsAdministrator == false;
+        // An account without a confirmed address cannot sign in.
+        var losesSignIn = user.EmailConfirmed && patch.EmailConfirmed == false;
+        return (losesRole || losesSignIn) && await IsLastAdministratorAsync(users, user.Id);
     }
 
     // True when the user is an administrator and no other administrator can sign in.
@@ -246,6 +361,15 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             .GetRequiredService<NewsletterSubscriptionService>()
             .LogSourceAsync(user.Id, "Admin", user.NewsletterSubscriber);
 
+    private static UserSummary GetSummary(ApplicationUser user, bool isAdministrator) => new(
+        user.Id,
+        user.UserName,
+        user.Email,
+        user.DisplayName,
+        isAdministrator,
+        user.EmailConfirmed,
+        user.NewsletterSubscriber);
+
     private static UserManager<ApplicationUser> GetUserManager(AsyncServiceScope scope) =>
         scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
@@ -256,5 +380,8 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
         string userId,
         IdentityResult result,
         IReadOnlyList<string> applied) =>
-        new(false, userId, string.Join(" ", result.Errors.Select(x => x.Description)), applied);
+        new(false, userId, GetErrors(result), applied);
+
+    private static string GetErrors(IdentityResult result) =>
+        string.Join(" ", result.Errors.Select(x => x.Description));
 }

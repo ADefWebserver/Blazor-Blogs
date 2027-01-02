@@ -1,0 +1,168 @@
+@page "/assistants/requests/{RequestId:guid}"
+@layout BlazorBlogs.Components.Layout.AdminLayout
+@attribute [Authorize(Roles = "Administrators")]
+@using BlazorBlogs.Mcp
+@using BlazorBlogs.Mcp.Requests
+@using Microsoft.AspNetCore.Authorization
+@inject IServiceScopeFactory Scopes
+
+<div class="bb-page-header">
+    <div>
+        <p class="bb-muted"><a href="assistants">Assistants</a></p>
+        <h1>Request of an assistant</h1>
+        @if (Info is not null)
+        {
+            <p>@Info.Summary</p>
+        }
+    </div>
+    @if (Info is not null)
+    {
+        <span class="bb-badge">@(Info.Interrupted ? "Interrupted" : Info.Status)</span>
+    }
+</div>
+
+@if (!string.IsNullOrEmpty(ErrorMessage))
+{
+    <div class="alert alert-danger" role="alert">@ErrorMessage</div>
+}
+else if (Info is not null)
+{
+    <section class="settings-card" aria-labelledby="request-status-heading">
+        <h2 id="request-status-heading">@Heading</h2>
+        @if (!string.IsNullOrEmpty(Info.Error))
+        {
+            <div class="alert alert-warning">@Info.Error</div>
+        }
+        @if (Info.Interrupted)
+        {
+            <div class="alert alert-danger">
+                The site stopped while it made this change. Check the result by hand. It is not run again.
+            </div>
+        }
+        <dl class="bb-assistant-facts">
+            <dt>Asked by</dt>
+            <dd>@Info.RequestedBy, with the access token "@Info.TokenName", on @Show(Info.CreatedUtc)</dd>
+            <dt>Reason the assistant gives</dt>
+            <dd class="bb-assistant-text">@Info.Reason</dd>
+            @if (Info.Status is McpStatus.Waiting or McpStatus.Approved)
+            {
+                <dt>Valid until</dt>
+                <dd>@Show(Info.ExpiresUtc)</dd>
+            }
+            @if (Info.DecidedBy is not null)
+            {
+                <dt>Decided by</dt>
+                <dd>@Info.DecidedBy, on @Show(Info.DecidedUtc)</dd>
+            }
+            @if (Info.ResultJson is not null)
+            {
+                <dt>Result</dt>
+                <dd class="bb-assistant-text">@Info.ResultJson</dd>
+            }
+        </dl>
+        @foreach (var warning in Info.Warnings)
+        {
+            <div class="alert alert-danger"><strong>Attention.</strong> @warning</div>
+        }
+        @if (Info.Status == McpStatus.Waiting)
+        {
+            <div class="bb-button-row">
+                <form method="post" action="@($"/api/assistants/requests/{Info.RequestId}/approve")">
+                    <AntiforgeryToken />
+                    <button type="submit" class="btn btn-primary">Approve</button>
+                </form>
+                <form method="post" action="@($"/api/assistants/requests/{Info.RequestId}/reject")">
+                    <AntiforgeryToken />
+                    <button type="submit" class="btn btn-secondary">Reject</button>
+                </form>
+            </div>
+        }
+        else if (Info.Status == McpStatus.Running && !Info.Interrupted)
+        {
+            <button type="button" class="btn btn-secondary" @onclick="LoadAsync">Refresh</button>
+        }
+        else
+        {
+            <p>You can go back to your assistant.</p>
+        }
+    </section>
+
+    <section class="settings-card" aria-labelledby="request-changes-heading">
+        <h2 id="request-changes-heading">What changes</h2>
+        @if (Info.Changes.Count == 0)
+        {
+            <p>@Info.Summary</p>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>What</th>
+                            <th>@(HasAfter ? "When the assistant asked" : "Value")</th>
+                            @if (HasAfter)
+                            {
+                                <th>After approval</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var change in Info.Changes)
+                        {
+                            <tr>
+                                <th scope="row">@change.Label</th>
+                                <td><div class="bb-assistant-text">@change.Before</div></td>
+                                @if (HasAfter)
+                                {
+                                    <td><div class="bb-assistant-text">@change.After</div></td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid RequestId { get; set; }
+
+    private McpRequestInfo Info;
+    private string ErrorMessage;
+
+    private bool HasAfter => Info.Changes.Any(x => x.After is not null);
+
+    private string Heading => Info.Interrupted ? "Interrupted" : Info.Status switch
+    {
+        McpStatus.Waiting => "Nothing has changed yet",
+        McpStatus.Running => "The change is running",
+        McpStatus.Approved => "Approved: the assistant may send now",
+        McpStatus.Done => "Done",
+        McpStatus.Failed => "The change failed",
+        McpStatus.Stale => "Nothing was changed",
+        McpStatus.Rejected => "Rejected: nothing was changed",
+        McpStatus.Cancelled => "Cancelled",
+        McpStatus.Expired => "This request is too old",
+        _ => Info.Status
+    };
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            Info = await scope.ServiceProvider.GetRequiredService<McpRequestService>().GetAsync(RequestId, null, default);
+            ErrorMessage = Info is null ? "There is no such request. Requests are removed some time after they end." : null;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.GetBaseException().Message;
+        }
+    }
+
+    private static string Show(DateTime? utc) => utc is DateTime value ? $"{value:yyyy-MM-dd HH:mm} UTC" : "";
+}

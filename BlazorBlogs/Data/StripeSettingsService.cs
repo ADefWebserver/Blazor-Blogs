@@ -45,16 +45,10 @@ public sealed class StripeSettingsService(BlazorBlogsContext context)
 
     public async Task SaveAsync(StripeSettings settings)
     {
-        var currency = settings.Currency?.Trim().ToLowerInvariant();
-        if (!StripeAmount.IsSupported(currency))
-            throw new InvalidOperationException("The Stripe currency must be a supported two-decimal or zero-decimal three-letter currency.");
-        if (settings.GuestLinkDays is < 1 or > 365)
-            throw new InvalidOperationException("Guest link days must be between 1 and 365.");
-        if (settings.GuestMaxDownloads is < 1 or > 100)
-            throw new InvalidOperationException("Guest maximum downloads must be between 1 and 100.");
-        if (settings.TaxBehavior is not ("exclusive" or "inclusive"))
-            throw new InvalidOperationException("Tax behaviour must be exclusive or inclusive.");
+        if (FindProblem(settings) is string problem)
+            throw new InvalidOperationException(problem);
 
+        var currency = settings.Currency.Trim().ToLowerInvariant();
         var existing = await GetAsync();
         await SetAsync("StripeEnabled", settings.Enabled.ToString());
         await SetAsync("StripeSecretKey", string.IsNullOrEmpty(settings.SecretKey) ? existing.SecretKey : settings.SecretKey.Trim());
@@ -66,6 +60,20 @@ public sealed class StripeSettingsService(BlazorBlogsContext context)
         await SetAsync("StripeGuestLinkDays", settings.GuestLinkDays.ToString());
         await SetAsync("StripeGuestMaxDownloads", settings.GuestMaxDownloads.ToString());
         await context.SaveChangesAsync();
+    }
+
+    /// <summary>What is wrong with the settings, or null.</summary>
+    public static string FindProblem(StripeSettings settings)
+    {
+        if (!StripeAmount.IsSupported(settings.Currency))
+            return "The Stripe currency must be a supported two-decimal or zero-decimal three-letter currency.";
+        if (settings.GuestLinkDays is < 1 or > 365)
+            return "Guest link days must be between 1 and 365.";
+        if (settings.GuestMaxDownloads is < 1 or > 100)
+            return "Guest maximum downloads must be between 1 and 100.";
+        return settings.TaxBehavior is "exclusive" or "inclusive"
+            ? null
+            : "Tax behaviour must be exclusive or inclusive.";
     }
 
     private async Task SetAsync(string name, string value)

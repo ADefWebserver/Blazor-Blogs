@@ -1,0 +1,145 @@
+@page "/assistants/uploads/{UploadId:guid}"
+@layout BlazorBlogs.Components.Layout.AdminLayout
+@attribute [Authorize(Roles = "Administrators")]
+@using BlazorBlogs.Mcp
+@using Microsoft.AspNetCore.Authorization
+@inject IServiceScopeFactory Scopes
+
+<div class="bb-page-header">
+    <div>
+        <p class="bb-muted"><a href="assistants">Assistants</a></p>
+        <h1>Upload for an assistant</h1>
+        @if (Info is not null)
+        {
+            <p>@Describe(Info)</p>
+        }
+    </div>
+    @if (Info is not null)
+    {
+        <span class="bb-badge">@(Info.Interrupted ? "Interrupted" : Info.Status)</span>
+    }
+</div>
+
+@if (!string.IsNullOrEmpty(ErrorMessage))
+{
+    <div class="alert alert-danger" role="alert">@ErrorMessage</div>
+}
+else if (Info is not null)
+{
+    <section class="settings-card" aria-labelledby="upload-heading">
+        <h2 id="upload-heading">@Heading</h2>
+        @if (!string.IsNullOrEmpty(Info.Error))
+        {
+            <div class="alert alert-danger" role="alert">@Info.Error</div>
+        }
+        @if (Info.Interrupted)
+        {
+            <p>The site stopped while it stored the file. Check the list on the website. If the file is missing, ask the assistant for a new link.</p>
+        }
+        <dl class="bb-assistant-facts">
+            <dt>Asked by</dt>
+            <dd>@Info.RequestedBy, with the access token "@Info.TokenName", on @Show(Info.CreatedUtc)</dd>
+            @if (Info.Details.Folder is not null)
+            {
+                <dt>Folder</dt>
+                <dd>@Info.Details.Folder</dd>
+            }
+            @if (Info.Kind == McpUploadService.Download)
+            {
+                <dt>Title</dt>
+                <dd>@(Info.Details.Title ?? "The name of the file")</dd>
+                <dt>Price</dt>
+                <dd>@(Info.Details.Price is > 0 ? McpText.ShowAmount(Info.Details.Price.Value) : "Free")</dd>
+                <dt>Description</dt>
+                <dd class="bb-assistant-text">@Info.Details.Description</dd>
+            }
+            @if (Info.Status == McpStatus.Waiting)
+            {
+                <dt>Valid until</dt>
+                <dd>@Show(Info.ExpiresUtc)</dd>
+            }
+            @if (Info.ResultJson is not null)
+            {
+                <dt>Result</dt>
+                <dd class="bb-assistant-text">@Info.ResultJson</dd>
+            }
+        </dl>
+        @if (Info.Status == McpStatus.Waiting)
+        {
+            <form method="post" enctype="multipart/form-data" action="@($"/api/assistants/uploads/{Info.UploadId}")">
+                <AntiforgeryToken />
+                <label for="upload-file">@FileLabel</label>
+                <input id="upload-file" class="form-control mb-3" type="file" name="file" accept="@Accept" required />
+                <div class="bb-button-row">
+                    <button type="submit" class="btn btn-primary">Upload</button>
+                </div>
+            </form>
+        }
+        else if (Info.Status == McpStatus.Running && !Info.Interrupted)
+        {
+            <button type="button" class="btn btn-secondary" @onclick="LoadAsync">Refresh</button>
+        }
+        else if (Info.Status == McpStatus.Done)
+        {
+            <p>You can go back to your assistant.</p>
+        }
+        else
+        {
+            <p>Ask the assistant for a new link.</p>
+        }
+    </section>
+}
+
+@code {
+    [Parameter] public Guid UploadId { get; set; }
+
+    private McpUploadInfo Info;
+    private string ErrorMessage;
+
+    private string Heading => Info.Interrupted ? "Interrupted" : Info.Status switch
+    {
+        McpStatus.Waiting => "Choose the file",
+        McpStatus.Running => "The file is being stored",
+        McpStatus.Done => "Done",
+        McpStatus.Cancelled => "This link was cancelled",
+        McpStatus.Expired => "This link is too old",
+        _ => Info.Status
+    };
+
+    private string FileLabel => Info.Kind switch
+    {
+        McpUploadService.Image => "A PNG, JPEG, GIF or WebP image, up to 10 MB",
+        McpUploadService.Theme => "A theme package (ZIP), up to 10 MB",
+        _ => "A ZIP file"
+    };
+
+    private string Accept => Info.Kind == McpUploadService.Image
+        ? ".png,.jpg,.jpeg,.gif,.webp"
+        : ".zip,application/zip";
+
+    /// <summary>One line about an upload, also for the list on the Assistants page.</summary>
+    public static string Describe(McpUploadInfo upload) => upload.Kind switch
+    {
+        McpUploadService.Image => $"An image for the folder {upload.Details.Folder}",
+        McpUploadService.Download => $"A download{(upload.Details.Title is null ? "" : $" \"{McpText.Cut(upload.Details.Title)}\"")}, public at once",
+        _ => "A theme, which stays inactive"
+    };
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            Info = await scope.ServiceProvider.GetRequiredService<McpUploadService>().GetAsync(UploadId, null, default);
+            ErrorMessage = Info is null ? "There is no such upload. Uploads are removed some time after they end." : null;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.GetBaseException().Message;
+        }
+    }
+
+    private static string Show(DateTime utc) => $"{utc:yyyy-MM-dd HH:mm} UTC";
+}

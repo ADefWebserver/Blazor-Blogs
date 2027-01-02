@@ -1,5 +1,5 @@
 ﻿using BlazorBlogs.Data;
-using BlazorBlogs.Data.Models;
+using BlazorBlogs.Mcp;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -27,18 +27,15 @@ namespace BlazorBlogs
     [Authorize(Roles = "Administrators")]
     public class UploadController : Controller
     {
-        private readonly BlazorBlogsContext blogsContext;
         private readonly UserContentPaths _userContentPaths;
-        private readonly DownloadStorageService _downloadStorage;
+        private readonly DownloadAdministrationService _downloads;
 
         public UploadController(
-            BlazorBlogsContext context,
             UserContentPaths userContentPaths,
-            DownloadStorageService downloadStorage)
+            DownloadAdministrationService downloads)
         {
-            this.blogsContext = context;
             _userContentPaths = userContentPaths;
-            _downloadStorage = downloadStorage;
+            _downloads = downloads;
         }
 
         #region public async Task<IActionResult> MultipleAsync(IFormFile[] files, string CurrentDirectory)    
@@ -66,13 +63,21 @@ namespace BlazorBlogs
                         var directory = string.IsNullOrWhiteSpace(relativeDirectory)
                             ? _userContentPaths.UploadsPath
                             : _userContentPaths.ResolvePublicPath($"uploads/{relativeDirectory}");
-                        Directory.CreateDirectory(directory);
                         string path = Path.Combine(directory, Path.GetFileName(file.FileName));
 
-                        using (var stream =
-                            new FileStream(path, FileMode.Create))
+                        await MediaLibraryService.ChangeLock.WaitAsync();
+                        try
                         {
-                            await file.CopyToAsync(stream);
+                            Directory.CreateDirectory(directory);
+                            using (var stream =
+                                new FileStream(path, FileMode.Create))
+                            {
+                                await file.CopyToAsync(stream);
+                            }
+                        }
+                        finally
+                        {
+                            MediaLibraryService.ChangeLock.Release();
                         }
                     }
                 }
@@ -92,40 +97,16 @@ namespace BlazorBlogs
         {
             try
             {
-                if (file is null || file.Length == 0)
-                    return BadRequest("Select a ZIP file to upload.");
-                if (!string.Equals(Path.GetExtension(file.FileName), ".zip", StringComparison.OrdinalIgnoreCase))
-                    return BadRequest("Only .zip files are accepted.");
-                if (!decimal.TryParse(Price, NumberStyles.Number, CultureInfo.InvariantCulture, out var price)
-                    || price < 0 || price > 99999999.99m)
+                if (!decimal.TryParse(Price, NumberStyles.Number, CultureInfo.InvariantCulture, out var price))
                     return BadRequest("Enter a valid non-negative price.");
-                await using var source = file.OpenReadStream();
-                var signature = new byte[2];
-                if (await source.ReadAsync(signature) != 2 || signature[0] != (byte)'P' || signature[1] != (byte)'K')
-                    return BadRequest("The uploaded file is not a valid ZIP archive.");
-                source.Position = 0;
 
-                var saved = await _downloadStorage.SaveAsync(file);
-                try
-                {
-                    var uploadedFile = new Files
-                    {
-                        FileName = string.IsNullOrWhiteSpace(FileTitle) ? "[Unknown]" : FileTitle.Trim(),
-                        FilePath = saved.StoredName,
-                        OriginalFileName = saved.OriginalName,
-                        Price = decimal.Round(price, 2),
-                        CreateDate = DateTime.Now,
-                        DownloadCount = 0
-                    };
-                    blogsContext.Files.Add(uploadedFile);
-                    await blogsContext.SaveChangesAsync();
-                    return Ok(new { fileId = uploadedFile.FileId });
-                }
-                catch
-                {
-                    _downloadStorage.Delete(saved.StoredName);
-                    throw;
-                }
+                var title = string.IsNullOrWhiteSpace(FileTitle) ? "[Unknown]" : FileTitle;
+                var fileId = await _downloads.CreateAsync(file, title, price, null, HttpContext.RequestAborted);
+                return Ok(new { fileId });
+            }
+            catch (McpToolException ex)
+            {
+                return BadRequest(ex.Message);
             }
             catch (Exception ex)
             {

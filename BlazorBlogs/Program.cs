@@ -10,6 +10,7 @@ using WilderMinds.MetaWeblog;
 
 using BlazorBlogs.Components;
 using BlazorBlogs.Components.Account;
+using BlazorBlogs.Mcp;
 using Blazored.Toast;
 using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -60,6 +61,7 @@ namespace BlazorBlogs
                 options.ClientSecret = ExternalAuthOptionsStore.PlaceholderClientSecret;
             });
             authenticationBuilder.AddIdentityCookies();
+            builder.AddMcpAdministration(authenticationBuilder);
 
             var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
             
@@ -209,6 +211,7 @@ namespace BlazorBlogs
             app.MapStaticAssets();
 
             app.MapControllers();
+            app.MapMcpAdministration();
 
             app.MapRazorComponents<Components.App>()
                 .AddInteractiveServerRenderMode();

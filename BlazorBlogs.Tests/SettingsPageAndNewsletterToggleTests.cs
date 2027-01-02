@@ -115,7 +115,8 @@ public sealed class SettingsPageAndNewsletterToggleTests
     {
         var settings = ReadSource("Components", "Pages", "Settings.razor");
         Assert.Contains("id=\"newsletter-enabled\"", settings);
-        Assert.Contains("\"NewsletterEnabled\",", settings);
+        Assert.Contains("NewsletterEnabled = objGeneralSettings.NewsletterEnabled,", settings);
+        Assert.Contains("\"NewsletterEnabled\",", ReadSource("Data", "SettingsUpdateService.cs"));
     }
 
     private static string ReadSource(params string[] path) =>

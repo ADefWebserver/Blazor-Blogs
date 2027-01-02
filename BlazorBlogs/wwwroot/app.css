@@ -1288,3 +1288,26 @@ body:has(.modal[style*="display:block"]) {
 .bb-inline-actions form {
     margin: 0;
 }
+
+
+.bb-assistant-code {
+    max-height: 24rem;
+    padding: .85rem 1rem;
+    overflow: auto;
+    border: 1px solid var(--bb-border);
+    border-radius: var(--bb-control-radius);
+    background: var(--bb-bg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.bb-assistant-text {
+    max-height: 24rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.bb-assistant-facts dt {
+    font-weight: 600;
+}
