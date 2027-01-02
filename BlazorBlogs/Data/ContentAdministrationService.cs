@@ -153,7 +153,7 @@ public sealed class ContentAdministrationService(
         PostPatch patch,
         Func<PostDetails, Task> beforeSave,
         CancellationToken ct) =>
-        locks.RunAsync(
+        RunAsync(
             $"post:{postId}",
             async () =>
             {
@@ -187,9 +187,19 @@ public sealed class ContentAdministrationService(
             },
             ct);
 
-    /// <returns>False if the post does not exist.</returns>
-    public Task<bool> DeletePostAsync(int postId, CancellationToken ct) =>
-        locks.RunAsync($"post:{postId}", () => blogs.DeleteBlogAsync(new BlogDTO { BlogId = postId }), ct);
+    /// <param name="beforeDelete">Gets the stored post. If it throws, nothing is deleted.</param>
+    /// <returns>The post as it was.</returns>
+    public Task<PostDetails> DeletePostAsync(int postId, Func<PostDetails, Task> beforeDelete, CancellationToken ct) =>
+        RunAsync(
+            $"post:{postId}",
+            async () =>
+            {
+                var old = await GetPostAsync(postId, ct);
+                await beforeDelete(old);
+                await blogs.DeleteBlogAsync(new BlogDTO { BlogId = postId });
+                return old;
+            },
+            ct);
 
     // Categories
 
@@ -213,6 +223,15 @@ public sealed class ContentAdministrationService(
         AddVersion(await SelectCategories(context.Categorys.Where(x => x.CategoryId == categoryId)).SingleOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException($"There is no category {categoryId}."));
 
+    /// <summary>The posts that use a category, in a fixed order.</summary>
+    public async Task<IReadOnlyList<int>> GetCategoryPostIdsAsync(int categoryId, CancellationToken ct) =>
+        await context.BlogCategory
+            .Where(x => x.CategoryId == categoryId)
+            .Select(x => x.BlogId)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToListAsync(ct);
+
     public async Task<CategoryDetails> CreateCategoryAsync(CategoryPatch category, CancellationToken ct)
     {
         // BlogsService creates categories too, but does not return the id
@@ -233,7 +252,7 @@ public sealed class ContentAdministrationService(
         CategoryPatch patch,
         Func<CategoryDetails, Task> beforeSave,
         CancellationToken ct) =>
-        locks.RunAsync(
+        RunAsync(
             $"category:{categoryId}",
             async () =>
             {
@@ -257,11 +276,21 @@ public sealed class ContentAdministrationService(
             },
             ct);
 
-    /// <returns>False if the category does not exist.</returns>
-    public Task<bool> DeleteCategoryAsync(int categoryId, CancellationToken ct) =>
-        locks.RunAsync(
+    /// <param name="beforeDelete">Gets the stored category. If it throws, nothing is deleted.</param>
+    /// <returns>The category as it was.</returns>
+    public Task<CategoryDetails> DeleteCategoryAsync(
+        int categoryId,
+        Func<CategoryDetails, Task> beforeDelete,
+        CancellationToken ct) =>
+        RunAsync(
             $"category:{categoryId}",
-            () => blogs.DeleteCategoryAsync(new CategoryDTO { CategoryId = categoryId.ToString() }),
+            async () =>
+            {
+                var old = await GetCategoryAsync(categoryId, ct);
+                await beforeDelete(old);
+                await blogs.DeleteCategoryAsync(new CategoryDTO { CategoryId = categoryId.ToString() });
+                return old;
+            },
             ct);
 
     // Newsletters
@@ -313,7 +342,7 @@ public sealed class ContentAdministrationService(
         NewsletterPatch patch,
         Func<NewsletterDetails, Task> beforeSave,
         CancellationToken ct) =>
-        locks.RunAsync(
+        RunAsync(
             $"newsletter:{newsletterId}",
             async () =>
             {
@@ -341,11 +370,21 @@ public sealed class ContentAdministrationService(
             ct);
 
     /// <summary>Also deletes its campaigns and their send records.</summary>
-    /// <returns>False if the newsletter does not exist.</returns>
-    public Task<bool> DeleteNewsletterAsync(int newsletterId, CancellationToken ct) =>
-        locks.RunAsync(
+    /// <param name="beforeDelete">Gets the stored newsletter. If it throws, nothing is deleted.</param>
+    /// <returns>The newsletter as it was.</returns>
+    public Task<NewsletterDetails> DeleteNewsletterAsync(
+        int newsletterId,
+        Func<NewsletterDetails, Task> beforeDelete,
+        CancellationToken ct) =>
+        RunAsync(
             $"newsletter:{newsletterId}",
-            () => blogs.DeleteNewslettersAsync(new BlogDTO { BlogId = newsletterId }),
+            async () =>
+            {
+                var old = await GetNewsletterAsync(newsletterId, ct);
+                await beforeDelete(old);
+                await blogs.DeleteNewslettersAsync(new BlogDTO { BlogId = newsletterId });
+                return old;
+            },
             ct);
 
     private static IQueryable<CategoryDetails> SelectCategories(IQueryable<Categorys> rows) =>
@@ -358,6 +397,11 @@ public sealed class ContentAdministrationService(
 
     private static CategoryDetails AddVersion(CategoryDetails category) =>
         category with { Version = GetVersion(category.Title, category.Description) };
+
+    // The lock lets calls of the tools wait for each other. The database step does the same
+    // for the pages of the website, which do not know the lock.
+    private Task<T> RunAsync<T>(string key, Func<Task<T>> action, CancellationToken ct) =>
+        locks.RunAsync(key, () => context.RunInOneStepAsync(action, ct), ct);
 
     // Checks
 

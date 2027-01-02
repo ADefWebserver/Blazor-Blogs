@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace BlazorBlogs.Data;
 
 /// <param name="Remaining">Who would still get an email under this approval.</param>
-/// <param name="StoppedBecause">"batch_full", "time", "mail_errors", "disconnected", or null when finished.</param>
+/// <param name="StoppedBecause">"batch_full", "time", "mail_errors", "disconnected", "approval_ended", or null when finished.</param>
 public sealed record CampaignBatchResult(int Sent, int Failed, int Remaining, bool Finished, string StoppedBecause);
 
 /// <param name="Stuck">The site stopped while it sent these. Nobody knows whether they arrived, so they get no second email.</param>
@@ -43,6 +43,7 @@ public sealed class CampaignDispatchService(
     public const string TimeIsUp = "time";
     public const string MailErrors = "mail_errors";
     public const string Disconnected = "disconnected";
+    public const string ApprovalEnded = "approval_ended";
 
     public const int MaxListed = 50;
     private const int MaxFailuresInARow = 3;
@@ -108,10 +109,16 @@ public sealed class CampaignDispatchService(
 
     /// <summary>Sends one email to the sender address of the site.</summary>
     /// <param name="userId">Whose subscription the link in the email manages.</param>
-    public async Task<CampaignSendResult> SendTestAsync(int campaignId, string userId, CancellationToken ct)
+    /// <param name="beforeSend">Gets the content and the recipient. If it throws, nothing is sent.</param>
+    public async Task<CampaignSendResult> SendTestAsync(
+        int campaignId,
+        string userId,
+        Action<CampaignContent, string> beforeSend,
+        CancellationToken ct)
     {
         var content = await GetContentAsync(campaignId, ct);
         var (current, siteUrl) = await CheckReadyAsync();
+        beforeSend(content, current.SMTPFromEmail);
         var token = await subscriptions.EnsureTokenAsync(userId, ct);
         if (string.IsNullOrWhiteSpace(token))
             return new CampaignSendResult(false, "The newsletter token of the administrator could not be loaded.");
@@ -135,11 +142,18 @@ public sealed class CampaignDispatchService(
     /// </summary>
     /// <param name="contentHash">The text that was approved.</param>
     /// <param name="lastLogId">The newest log entry at the time of the approval.</param>
+    /// <param name="isStillApproved">Asked before each email, so that cancelling also stops a batch that runs.</param>
+    /// <param name="saveProgress">
+    /// Called before another batch of this campaign can start, so that two batches never add
+    /// to the same old numbers.
+    /// </param>
     public async Task<CampaignBatchResult> SendBatchAsync(
         int campaignId,
         string contentHash,
         int lastLogId,
         int maxRecipients,
+        Func<Task<bool>> isStillApproved,
+        Func<CampaignBatchResult, Task> saveProgress,
         CancellationToken ct)
     {
         var content = await GetContentAsync(campaignId, ct);
@@ -183,21 +197,24 @@ public sealed class CampaignDispatchService(
             },
             // An email that has left is always recorded, also if the assistant is gone
             CancellationToken.None,
-            () => (stopped = GetStopReason()) is not null);
+            async () => (stopped = await GetStopReasonAsync()) is not null);
 
         var remaining = (await GetRecipientsAsync(campaignId, lastLogId, CancellationToken.None)).Count;
-        return new CampaignBatchResult(
+        var result = new CampaignBatchResult(
             summary.Sent,
             summary.Failed,
             remaining,
             remaining == 0,
             remaining == 0 ? null : stopped ?? (failuresInARow >= MaxFailuresInARow ? MailErrors : BatchFull));
+        await saveProgress(result);
+        return result;
 
-        string GetStopReason() =>
+        async Task<string> GetStopReasonAsync() =>
             failuresInARow >= MaxFailuresInARow ? MailErrors
             : ct.IsCancellationRequested ? Disconnected
             : time.GetElapsedTime(started) >= longest ? TimeIsUp
-            : null;
+            : await isStillApproved() ? null
+            : ApprovalEnded;
     }
 
     private async Task<List<NewsletterRecipient>> GetRecipientsAsync(int campaignId, int lastLogId, CancellationToken ct)

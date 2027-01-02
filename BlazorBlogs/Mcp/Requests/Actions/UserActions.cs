@@ -110,7 +110,8 @@ public sealed class UpdateUserAction(UserAdministrationService users, McpAuditDe
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = $"Change user {arguments.UserId}";
-        return UserRequests.GetOutcome(await users.UpdateAsync(arguments.UserId, ToPatch(arguments), ct));
+        return UserRequests.GetOutcome(await users.UpdateAsync(
+            arguments.UserId, ToPatch(arguments), ct, user => context.CheckState(UserRequests.GetHash(user))));
     }
 
     private static UserPatch ToPatch(Arguments arguments) => new(
@@ -154,7 +155,8 @@ public sealed class DeleteUserAction(UserAdministrationService users, BlazorBlog
         // As on the Users page
         if (arguments.UserId == context.ApproverUserId)
             throw new McpToolException(McpErrors.Conflict, "You cannot delete your own account here. Another administrator can.");
-        return UserRequests.GetOutcome(await users.DeleteAsync(arguments.UserId, ct));
+        return UserRequests.GetOutcome(await users.DeleteAsync(
+            arguments.UserId, ct, user => context.CheckState(UserRequests.GetHash(user))));
     }
 }
 

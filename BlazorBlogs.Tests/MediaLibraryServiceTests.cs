@@ -92,6 +92,29 @@ public sealed class MediaLibraryServiceTests
     }
 
     [Fact]
+    public async Task ADeletion_SeesEverythingInTheFolderAndCanBeStopped()
+    {
+        await using var site = new MediaSite();
+        site.Media.CreateFolder("", "trip");
+        site.Media.CreateFolder("uploads/trip", "empty");
+        await site.SaveAsync("a.png", TestFiles.Png, "uploads/trip");
+        string[] seen = [];
+
+        Assert.Throws<InvalidOperationException>(() => site.Media.Delete("uploads/trip", entries =>
+        {
+            seen = entries.Select(x => x.Path).ToArray();
+            throw new InvalidOperationException();
+        }));
+        var kept = site.Media.ListEntries("uploads/trip");
+        // The failed deletion must not keep the next change waiting
+        site.Media.Delete("uploads/trip");
+
+        Assert.Equal(["uploads/trip/a.png", "uploads/trip/empty"], seen);
+        Assert.Equal(seen, kept.Select(x => x.Path));
+        Assert.Empty(site.Media.List("").Items);
+    }
+
+    [Fact]
     public async Task ALink_IsNeverFollowed()
     {
         await using var site = new MediaSite();

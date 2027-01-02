@@ -21,16 +21,26 @@ public sealed class DeleteCategoryAction(ContentAdministrationService content, M
             category.PostCount == 0
                 ? ["This cannot be undone."]
                 : [$"{category.PostCount} posts lose this category. The posts stay. This cannot be undone."],
-            RequestPreview.HashOf(category.Title, category.Description, category.PostCount));
+            GetState(category, await content.GetCategoryPostIdsAsync(category.CategoryId, ct)));
     }
 
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
-        var old = await content.GetCategoryAsync(arguments.CategoryId, ct);
-        details.Summary = $"Delete category {old.CategoryId}";
-        details.Before = new { old.Title, old.Description, old.PostCount };
-        if (!await content.DeleteCategoryAsync(old.CategoryId, ct))
-            throw new KeyNotFoundException($"There is no category {old.CategoryId}.");
+        details.Summary = $"Delete category {arguments.CategoryId}";
+        IReadOnlyList<int> postIds = [];
+        var old = await content.DeleteCategoryAsync(
+            arguments.CategoryId,
+            async category =>
+            {
+                postIds = await content.GetCategoryPostIdsAsync(category.CategoryId, ct);
+                context.CheckState(GetState(category, postIds));
+            },
+            ct);
+        details.Before = new { old.Title, old.Description, postIds };
         return new RequestOutcome(new { deletedCategoryId = old.CategoryId });
     }
+
+    // Not only the number: one post can leave the category while another one joins it
+    private static string GetState(CategoryDetails category, IReadOnlyList<int> postIds) =>
+        RequestPreview.HashOf(category.Title, category.Description, postIds);
 }

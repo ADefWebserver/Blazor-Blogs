@@ -20,18 +20,25 @@ public sealed class CampaignTestAction(CampaignDispatchService campaigns, McpAud
                 new("Content (HTML)", content.ContentHtml, null)
             ],
             ["One email is sent to the sender address of this site."],
-            RequestPreview.HashOf(content.Hash, settings.SMTPFromEmail));
+            GetState(content, settings.SMTPFromEmail));
     }
 
     protected override async Task<RequestOutcome> RunAsync(CampaignArguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = $"Test email of campaign {arguments.CampaignId}";
         // The email has a link to the subscription of the approver, as on the website
-        var result = await campaigns.SendTestAsync(arguments.CampaignId, context.ApproverUserId, ct);
+        var result = await campaigns.SendTestAsync(
+            arguments.CampaignId,
+            context.ApproverUserId,
+            (content, recipient) => context.CheckState(GetState(content, recipient)),
+            ct);
         return result.Succeeded
             ? new RequestOutcome(new { emailsSent = 1 })
             : throw new McpToolException(McpErrors.Unavailable, $"The email could not be sent. {result.Error}");
     }
+
+    private static string GetState(CampaignContent content, string recipient) =>
+        RequestPreview.HashOf(content.Hash, recipient);
 }
 
 /// <summary>
@@ -72,8 +79,9 @@ public sealed class CampaignSendAction(
     protected override async Task<RequestOutcome> RunAsync(CampaignArguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = $"Allow sending campaign {arguments.CampaignId}";
-        var content = await campaigns.GetContentAsync(arguments.CampaignId, ct);
         var lastLogId = await subscriptions.GetLastLogIdAsync(arguments.CampaignId, ct);
-        return new RequestOutcome(new CampaignProgress(content.Hash, lastLogId, 0, 0, 0), KeepApproved: true);
+        // The fingerprint of the text that was approved, not of the one that is stored now.
+        // Each batch compares it with the stored text.
+        return new RequestOutcome(new CampaignProgress(context.StateHash, lastLogId, 0, 0, 0), KeepApproved: true);
     }
 }

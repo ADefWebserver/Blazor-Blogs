@@ -1,13 +1,8 @@
 using BlazorBlogs.Data;
-using BlazorBlogs.Data.Models;
-using Microsoft.EntityFrameworkCore;
 
 namespace BlazorBlogs.Mcp.Requests.Actions;
 
-public sealed class DeleteDownloadAction(
-    DownloadAdministrationService downloads,
-    BlazorBlogsContext context,
-    McpAuditDetails details)
+public sealed class DeleteDownloadAction(DownloadAdministrationService downloads, McpAuditDetails details)
     : McpRequestAction<DeleteDownloadAction.Arguments>
 {
     public sealed record Arguments(int DownloadId);
@@ -16,7 +11,6 @@ public sealed class DeleteDownloadAction(
     {
         var download = await downloads.GetAsync(arguments.DownloadId, ct);
         await downloads.CheckCanDeleteAsync(download.FileId, ct);
-        var path = await context.Files.Where(x => x.FileId == download.FileId).Select(x => x.FilePath).SingleAsync(ct);
         return new RequestPreview(
             $"Delete download {download.FileId} \"{McpText.Cut(download.Title)}\"",
             download.FileId.ToString(),
@@ -27,15 +21,20 @@ public sealed class DeleteDownloadAction(
                 new("Description", download.Description, null)
             ],
             ["The file is deleted too. This cannot be undone."],
-            RequestPreview.HashOf(download.Version, path, download.PaidPurchases));
+            await GetStateAsync(download, ct));
     }
 
-    protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext runContext, CancellationToken ct)
+    protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
-        var old = await downloads.GetAsync(arguments.DownloadId, ct);
-        details.Summary = $"Delete download {old.FileId}";
+        details.Summary = $"Delete download {arguments.DownloadId}";
+        var old = await downloads.DeleteAsync(
+            arguments.DownloadId,
+            async download => context.CheckState(await GetStateAsync(download, ct)),
+            ct);
         details.Before = new { old.Title, old.Price, old.Description };
-        await downloads.DeleteAsync(old.FileId, ct);
         return new RequestOutcome(new { deletedDownloadId = old.FileId });
     }
+
+    private async Task<string> GetStateAsync(DownloadDetails download, CancellationToken ct) =>
+        RequestPreview.HashOf(download.Version, await downloads.GetPathAsync(download.FileId, ct), download.PaidPurchases);
 }

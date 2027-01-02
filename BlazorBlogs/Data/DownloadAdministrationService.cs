@@ -102,8 +102,8 @@ public sealed class DownloadAdministrationService(
         DownloadPatch patch,
         Func<DownloadDetails, Task> beforeSave,
         CancellationToken ct) =>
-        locks.RunAsync(
-            GetLock(fileId),
+        RunAsync(
+            fileId,
             async () =>
             {
                 var old = await GetAsync(fileId, ct);
@@ -123,6 +123,11 @@ public sealed class DownloadAdministrationService(
                 };
                 await beforeSave(old);
 
+                // The Downloads page keeps this context for as long as it is open. Without this,
+                // the new values are compared with the ones that the page has saved before, and a
+                // value that is the same again is not saved.
+                foreach (var entry in context.ChangeTracker.Entries<Files>().Where(x => x.Entity.FileId == fileId).ToList())
+                    entry.State = EntityState.Detached;
                 if (!await blogs.UpdateFilesAsync(file))
                     throw NotFound(fileId);
                 return await GetAsync(fileId, CancellationToken.None);
@@ -130,30 +135,40 @@ public sealed class DownloadAdministrationService(
             ct);
 
     /// <summary>Deletes the download and its file. Refused if somebody paid for it.</summary>
-    public Task<bool> DeleteAsync(int fileId, CancellationToken ct) =>
-        locks.RunAsync(
-            GetLock(fileId),
+    /// <param name="beforeDelete">Gets the stored download after all checks. If it throws, nothing is deleted.</param>
+    /// <returns>The download as it was.</returns>
+    public async Task<DownloadDetails> DeleteAsync(int fileId, Func<DownloadDetails, Task> beforeDelete, CancellationToken ct)
+    {
+        var (old, path) = await RunAsync(
+            fileId,
             async () =>
             {
-                var row = await context.Files.AsNoTracking().SingleOrDefaultAsync(x => x.FileId == fileId, ct)
-                    ?? throw NotFound(fileId);
+                var download = await GetAsync(fileId, ct);
+                var stored = await GetPathAsync(fileId, ct);
                 await CheckCanDeleteAsync(fileId, ct);
+                await beforeDelete(download);
                 if (!await blogs.DeleteFilesAsync(new FilesDTO { FileId = fileId.ToString() }))
                     throw NotFound(fileId);
-
-                try
-                {
-                    storage.Delete(row.FilePath);
-                }
-                catch (Exception ex)
-                {
-                    // The download is gone for visitors. Only its file is left.
-                    logger.LogWarning(ex, "The file {File} of the deleted download {FileId} could not be deleted.", row.FilePath, fileId);
-                }
-
-                return true;
+                return (download, stored);
             },
             ct);
+
+        try
+        {
+            storage.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            // The download is gone for visitors. Only its file is left.
+            logger.LogWarning(ex, "The file {File} of the deleted download {FileId} could not be deleted.", path, fileId);
+        }
+
+        return old;
+    }
+
+    /// <summary>The name of the stored file.</summary>
+    public Task<string> GetPathAsync(int fileId, CancellationToken ct) =>
+        context.Files.Where(x => x.FileId == fileId).Select(x => x.FilePath).SingleAsync(ct);
 
     public async Task CheckCanDeleteAsync(int fileId, CancellationToken ct)
     {
@@ -198,7 +213,8 @@ public sealed class DownloadAdministrationService(
         Version = ContentAdministrationService.GetVersion(download.Title, download.Price, download.Description)
     };
 
-    private static string GetLock(int fileId) => $"download:{fileId}";
+    private Task<T> RunAsync<T>(int fileId, Func<Task<T>> action, CancellationToken ct) =>
+        locks.RunAsync($"download:{fileId}", () => context.RunInOneStepAsync(action, ct), ct);
 
     private static McpToolException Invalid(string message, string field = null) =>
         ContentAdministrationService.Invalid(message, field);

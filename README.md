@@ -264,7 +264,8 @@ logs, and ask for changes that you approve.
 | Create an upload link, where you choose the file in your browser | Change users, settings, payments or the theme |
 
 An approved campaign is sent in batches of 20, while the assistant keeps asking for the
-next one. Passwords and keys can only be set on the website. A tool cannot add scripts
+next one. To stop it, tell the assistant to cancel the request, or revoke its token on the
+Assistants page. A batch that is running then stops before its next email. Passwords and keys can only be set on the website. A tool cannot add scripts
 to a post, a newsletter or the site header.
 
 **Safety**

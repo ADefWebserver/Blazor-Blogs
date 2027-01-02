@@ -5,7 +5,7 @@ namespace BlazorBlogs.Mcp.Requests.Actions;
 
 public sealed record ThemeArguments(Guid ThemeId);
 
-public sealed class ActivateThemeAction(IThemePackageService themes, McpAuditDetails details)
+public sealed class ActivateThemeAction(IThemePackageService themes, BlazorBlogsContext database, McpAuditDetails details)
     : McpRequestAction<ThemeArguments>
 {
     protected override async Task<RequestPreview> PreviewAsync(ThemeArguments arguments, CancellationToken ct)
@@ -21,19 +21,30 @@ public sealed class ActivateThemeAction(IThemePackageService themes, McpAuditDet
             theme.ThemePackageId.ToString(),
             [new("Theme", ThemeRequests.GetName(active), ThemeRequests.GetName(theme))],
             ["Every visitor sees the new look at once."],
-            RequestPreview.HashOf(theme.ThemePackageId, active?.ThemePackageId));
+            GetState(theme.ThemePackageId, active?.ThemePackageId));
     }
 
     protected override async Task<RequestOutcome> RunAsync(ThemeArguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = $"Use the theme {arguments.ThemeId}";
-        details.Before = new { activeThemeId = await themes.GetActivePackageIdAsync(ct) };
-        await themes.ActivateAsync(arguments.ThemeId, ct);
+        var old = await database.RunInOneStepAsync(
+            async () =>
+            {
+                // Like the preview: an id without a theme counts as no theme
+                var (_, active) = await ThemeRequests.GetAsync(themes, arguments.ThemeId, ct);
+                context.CheckState(GetState(arguments.ThemeId, active?.ThemePackageId));
+                await themes.ActivateAsync(arguments.ThemeId, ct);
+                return active?.ThemePackageId;
+            },
+            ct);
+        details.Before = new { activeThemeId = old };
         return new RequestOutcome(new { activeThemeId = arguments.ThemeId });
     }
+
+    private static string GetState(Guid themeId, Guid? activeId) => RequestPreview.HashOf(themeId, activeId);
 }
 
-public sealed class DeactivateThemeAction(IThemePackageService themes, McpAuditDetails details)
+public sealed class DeactivateThemeAction(IThemePackageService themes, BlazorBlogsContext database, McpAuditDetails details)
     : McpRequestAction<DeactivateThemeAction.Arguments>
 {
     public sealed record Arguments;
@@ -55,8 +66,16 @@ public sealed class DeactivateThemeAction(IThemePackageService themes, McpAuditD
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = "Go back to the built-in look";
-        details.Before = new { activeThemeId = await themes.GetActivePackageIdAsync(ct) };
-        await themes.DeactivateAsync(ct);
+        var old = await database.RunInOneStepAsync(
+            async () =>
+            {
+                var activeId = await themes.GetActivePackageIdAsync(ct);
+                context.CheckState(RequestPreview.HashOf(activeId));
+                await themes.DeactivateAsync(ct);
+                return activeId;
+            },
+            ct);
+        details.Before = new { activeThemeId = old };
         return new RequestOutcome(new { activeThemeId = (Guid?)null });
     }
 }

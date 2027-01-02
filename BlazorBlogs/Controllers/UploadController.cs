@@ -63,13 +63,21 @@ namespace BlazorBlogs
                         var directory = string.IsNullOrWhiteSpace(relativeDirectory)
                             ? _userContentPaths.UploadsPath
                             : _userContentPaths.ResolvePublicPath($"uploads/{relativeDirectory}");
-                        Directory.CreateDirectory(directory);
                         string path = Path.Combine(directory, Path.GetFileName(file.FileName));
 
-                        using (var stream =
-                            new FileStream(path, FileMode.Create))
+                        await MediaLibraryService.ChangeLock.WaitAsync();
+                        try
                         {
-                            await file.CopyToAsync(stream);
+                            Directory.CreateDirectory(directory);
+                            using (var stream =
+                                new FileStream(path, FileMode.Create))
+                            {
+                                await file.CopyToAsync(stream);
+                            }
+                        }
+                        finally
+                        {
+                            MediaLibraryService.ChangeLock.Release();
                         }
                     }
                 }

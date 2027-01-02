@@ -92,20 +92,26 @@ public sealed class McpRequestService(
                 var now = Now;
                 var hash = McpJson.Hash(values);
 
-                // A campaign has one open request for all administrators, and its preview
-                // may be old: sending checks the text again.
+                // A request for an older state is not the same: it can only become "Stale", and
+                // an approved campaign with another text sends nothing.
+                var same = context.McpRequests.AsNoTracking()
+                    .Where(x => x.Action == action && x.ArgumentsHash == hash && x.StateHash == preview.StateHash);
+                // A campaign has one open request for all administrators
                 var open = action == CampaignSend
-                    ? await context.McpRequests.AsNoTracking()
-                        .Where(x => x.Action == action && x.ArgumentsHash == hash)
+                    ? await same
                         .Where(x => x.Status == McpStatus.Running && x.DecidedUtc > now - LongestRun
                             || (x.Status == McpStatus.Waiting || x.Status == McpStatus.Approved) && x.ExpiresUtc > now)
                         .OrderBy(x => x.CreatedUtc)
                         .FirstOrDefaultAsync(ct)
-                    : await context.McpRequests.AsNoTracking()
-                        .Where(x => x.Action == action && x.ArgumentsHash == hash && x.RequestedByUserId == caller.UserId)
-                        // A request for an older state could only become "Stale"
-                        .Where(x => x.Status == McpStatus.Waiting && x.ExpiresUtc > now && x.StateHash == preview.StateHash)
+                    : await same
+                        .Where(x => x.RequestedByUserId == caller.UserId)
+                        .Where(x => x.Status == McpStatus.Waiting && x.ExpiresUtc > now)
                         .FirstOrDefaultAsync(ct);
+                // The other tools of this caller could neither read nor use that request
+                if (open is not null && open.RequestedByUserId != caller.UserId)
+                    throw new McpToolException(
+                        McpErrors.Conflict,
+                        "Another administrator has already asked to send this campaign. The request is on the Assistants page of the website.");
                 if (open is not null)
                     return ToInfo(open, true);
 
@@ -244,14 +250,14 @@ public sealed class McpRequestService(
             outcome = await RunActionAsync(
                 row,
                 GetAction(actionScope, row.Action),
-                new RequestRunContext(approverUserId, approver, row.RequestedByUserId, baseUrl));
+                new RequestRunContext(approverUserId, approver, row.RequestedByUserId, baseUrl, row.StateHash));
         }
         catch (Exception ex)
         {
             var error = McpErrorMapper.Map(ex, row.Action, logger);
             outcome = error.Code;
             // A record that no longer exists is a changed state, not a failed action
-            row.Status = error.Code is McpErrors.NotFound ? McpStatus.Stale : McpStatus.Failed;
+            row.Status = error.Code is McpErrors.NotFound or McpErrors.Stale ? McpStatus.Stale : McpStatus.Failed;
             row.Error = McpText.Cut(error.Message, 990);
         }
 
@@ -288,8 +294,13 @@ public sealed class McpRequestService(
     }
 
     /// <summary>The approval to send a campaign.</summary>
+    /// <param name="contentHash">The text as it is now. An approval of this text comes before one of another text.</param>
     /// <returns>Null if the user has none that is still valid.</returns>
-    public async Task<CampaignApproval> GetCampaignApprovalAsync(int campaignId, string userId, CancellationToken ct)
+    public async Task<CampaignApproval> GetCampaignApprovalAsync(
+        int campaignId,
+        string contentHash,
+        string userId,
+        CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var context = GetContext(scope);
@@ -301,7 +312,8 @@ public sealed class McpRequestService(
                 && x.RequestedByUserId == userId
                 && x.Status == McpStatus.Approved
                 && x.ExpiresUtc > now)
-            .OrderByDescending(x => x.CreatedUtc)
+            .OrderByDescending(x => x.StateHash == contentHash)
+            .ThenByDescending(x => x.CreatedUtc)
             .FirstOrDefaultAsync(ct);
         if (row is null)
             return null;
@@ -318,16 +330,50 @@ public sealed class McpRequestService(
         return new CampaignApproval(row.RequestId, McpJson.Deserialize<CampaignProgress>(row.ProgressJson));
     }
 
-    /// <summary>Adds a batch to an approved campaign, and ends the request if nothing is left to do.</summary>
+    /// <summary>
+    /// Whether a batch may send its next email, with what the database says now: the approval,
+    /// the person who asked, both tokens, and the switch on the Assistants page.
+    /// </summary>
+    /// <param name="callerTokenId">The token that sends. It can be another one than the one that asked.</param>
+    public async Task<bool> IsCampaignApprovedAsync(Guid requestId, Guid callerTokenId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var context = GetContext(scope);
+        var row = await context.McpRequests.AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == requestId, ct);
+        if (row is null || GetStatus(row) != McpStatus.Approved)
+            return false;
+
+        var enabled = await context.Settings.AsNoTracking()
+            .Where(x => x.SettingName == McpServerSetup.EnabledSetting)
+            .Select(x => x.SettingValue)
+            .FirstOrDefaultAsync(ct);
+        return bool.TryParse(enabled, out var on) && on
+            && await people.FindAskerProblemAsync(row.TokenId, row.RequestedByUserId, ct) is null
+            && (row.TokenId == callerTokenId
+                || await people.FindAskerProblemAsync(callerTokenId, row.RequestedByUserId, ct) is null);
+    }
+
+    /// <summary>
+    /// Adds a batch to an approved campaign, and ends the request if nothing is left to do. The
+    /// caller holds the campaign, so no other batch changes the numbers at the same time.
+    /// </summary>
     public async Task SaveCampaignProgressAsync(Guid requestId, CampaignBatchResult batch, CancellationToken ct)
+    {
+        // Somebody can cancel the request at this very moment. The emails are counted anyway.
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            if (await TryAddBatchAsync(requestId, batch, ct))
+                return;
+        }
+
+        logger.LogWarning("The numbers of a batch could not be added to request {RequestId}.", requestId);
+    }
+
+    private async Task<bool> TryAddBatchAsync(Guid requestId, CampaignBatchResult batch, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
         var context = GetContext(scope);
         var row = await FindAsync(context, requestId, ct);
-        // Cancelled while the batch ran
-        if (row.Status != McpStatus.Approved)
-            return;
-
         var old = McpJson.Deserialize<CampaignProgress>(row.ProgressJson);
         var progress = old with
         {
@@ -338,6 +384,10 @@ public sealed class McpRequestService(
                 : 0
         };
         row.ProgressJson = McpJson.Serialize(progress);
+
+        // Cancelled while the batch ran: the request stays as it is, with the new numbers
+        if (row.Status != McpStatus.Approved)
+            return await TrySaveAsync(context, ct);
 
         if (batch.Finished && (progress.Sent > 0 || progress.Failed == 0))
         {
@@ -354,11 +404,14 @@ public sealed class McpRequestService(
         if (row.Status != McpStatus.Approved)
         {
             row.FinishedUtc = Now;
-            row.ResultJson = McpJson.Serialize(new { sent = progress.Sent, failed = progress.Failed });
+            row.ResultJson = GetCampaignResult(progress);
         }
 
-        await TrySaveAsync(context, ct);
+        return await TrySaveAsync(context, ct);
     }
+
+    private static string GetCampaignResult(CampaignProgress progress) =>
+        McpJson.Serialize(new { sent = progress.Sent, failed = progress.Failed });
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;
 
@@ -366,13 +419,9 @@ public sealed class McpRequestService(
     private async Task<string> RunActionAsync(McpRequest row, IMcpRequestAction action, RequestRunContext runContext)
     {
         var arguments = McpJson.Deserialize<JsonElement>(row.ArgumentsJson);
-        var preview = await action.PreviewAsync(arguments, CancellationToken.None);
-        if (preview.StateHash != row.StateHash)
-        {
-            row.Status = McpStatus.Stale;
-            row.Error = "Something has changed since the assistant asked, so nothing was done. Ask for the change again.";
-            return McpErrors.Stale;
-        }
+        // All checks of the request again. An action that overwrites or deletes something
+        // compares the state once more, in the step that saves its change.
+        runContext.CheckState((await action.PreviewAsync(arguments, CancellationToken.None)).StateHash);
 
         var result = await action.RunAsync(arguments, runContext, CancellationToken.None);
         if (result.KeepApproved)
@@ -426,6 +475,10 @@ public sealed class McpRequestService(
     private McpRequestInfo ToInfo(McpRequest row, bool withPreview)
     {
         var preview = withPreview ? McpJson.Deserialize<StoredPreview>(row.PreviewJson) : null;
+        // A campaign that was cancelled has sent some emails too
+        var result = row.ResultJson ?? (row is { FinishedUtc: not null, ProgressJson: not null }
+            ? GetCampaignResult(McpJson.Deserialize<CampaignProgress>(row.ProgressJson))
+            : null);
         return new McpRequestInfo(
             row.RequestId,
             row.Action,
@@ -442,7 +495,7 @@ public sealed class McpRequestService(
             row.DecidedBy,
             McpTime.Utc(row.DecidedUtc),
             McpTime.Utc(row.FinishedUtc),
-            row.ResultJson,
+            result,
             row.Error,
             row.Status == McpStatus.Running && row.DecidedUtc < Now - LongestRun);
     }

@@ -63,7 +63,7 @@ public sealed class CampaignTools(
 
     [McpServerTool(Name = "send_campaign_batch", Title = "Send the next emails of a campaign", ReadOnly = false, Destructive = false)]
     [McpToolInfo(McpToolKind.Write)]
-    [Description("Sends an approved campaign to the next subscribers, which takes up to a minute. Call it again until finished is true. If stoppedBecause is mail_errors, stop and ask the user to check the email settings.")]
+    [Description("Sends an approved campaign to the next subscribers, which takes up to a minute. Call it again until finished is true. If stoppedBecause is mail_errors, stop and ask the user to check the email settings. If it is approval_ended, stop.")]
     public async Task<object> SendCampaignBatch(
         [Description("The id of the campaign.")] int campaignId,
         [Description("How many emails at most, from 1 to 20.")] int maxRecipients = 20,
@@ -79,8 +79,8 @@ public sealed class CampaignTools(
 
         var caller = await callers.GetAsync();
         // Says "not found" for an unknown campaign, which needs no approval
-        await campaigns.GetContentAsync(campaignId, ct);
-        var approval = await requestService.GetCampaignApprovalAsync(campaignId, caller.UserId, ct)
+        var content = await campaigns.GetContentAsync(campaignId, ct);
+        var approval = await requestService.GetCampaignApprovalAsync(campaignId, content.Hash, caller.UserId, ct)
             ?? throw new McpToolException(
                 McpErrors.NeedsApproval,
                 "Nobody has approved this campaign, or the approval has ended. Call request_campaign_send first.");
@@ -90,8 +90,9 @@ public sealed class CampaignTools(
             approval.Progress.ContentHash,
             approval.Progress.LastLogId,
             maxRecipients,
+            () => requestService.IsCampaignApprovedAsync(approval.RequestId, caller.TokenId, CancellationToken.None),
+            result => requestService.SaveCampaignProgressAsync(approval.RequestId, result, CancellationToken.None),
             ct);
-        await requestService.SaveCampaignProgressAsync(approval.RequestId, batch, CancellationToken.None);
         details.Summary = $"Send campaign {campaignId}: {batch.Sent} sent, {batch.Failed} failed, {batch.Remaining} remain";
         return new
         {
@@ -101,9 +102,14 @@ public sealed class CampaignTools(
             finished = batch.Finished,
             stoppedBecause = batch.StoppedBecause,
             next = batch.Finished ? null
-                : batch.StoppedBecause == CampaignDispatchService.MailErrors
-                    ? "Stop. The mail server refuses emails. Ask the user to check the email settings on the Settings page."
-                    : "Call send_campaign_batch again."
+                : batch.StoppedBecause switch
+                {
+                    CampaignDispatchService.MailErrors =>
+                        "Stop. The mail server refuses emails. Ask the user to check the email settings on the Settings page.",
+                    CampaignDispatchService.ApprovalEnded =>
+                        "Stop. The approval was cancelled or has ended. Ask the user before you ask for a new one.",
+                    _ => "Call send_campaign_batch again."
+                }
         };
     }
 

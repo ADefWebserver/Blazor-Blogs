@@ -4,7 +4,10 @@ using BlazorBlogs.Data.Models;
 
 namespace BlazorBlogs.Mcp.Requests.Actions;
 
-public sealed class UpdateSiteSettingsAction(SettingsUpdateService settings, McpAuditDetails details)
+public sealed class UpdateSiteSettingsAction(
+    SettingsUpdateService settings,
+    BlazorBlogsContext database,
+    McpAuditDetails details)
     : McpRequestAction<SiteSettingsPatch>
 {
     protected override async Task<RequestPreview> PreviewAsync(SiteSettingsPatch arguments, CancellationToken ct)
@@ -25,22 +28,33 @@ public sealed class UpdateSiteSettingsAction(SettingsUpdateService settings, Mcp
             null,
             changes.Select(x => new RequestChange(x.Label, x.Before, x.After)).ToList(),
             await GetWarningsAsync(arguments),
-            RequestPreview.HashOf(changes.Select(x => new { x.Name, x.Before })));
+            GetState(changes));
     }
 
     protected override async Task<RequestOutcome> RunAsync(SiteSettingsPatch arguments, RequestRunContext context, CancellationToken ct)
     {
-        var changes = await settings.GetChangesAsync(arguments);
+        details.Summary = "Change the site settings";
+        var (changes, clearsPassword) = await database.RunInOneStepAsync(
+            async () =>
+            {
+                var old = await settings.GetChangesAsync(arguments);
+                context.CheckState(GetState(old));
+                var clears = await settings.ClearsMailPasswordAsync(arguments);
+                await settings.ApplyAsync(arguments, ct);
+                return (old, clears);
+            },
+            ct);
         details.Summary = $"Change the site settings: {string.Join(", ", changes.Select(x => x.Name))}";
         details.Before = changes.ToDictionary(x => x.Name, x => x.Before);
-        var clearsPassword = await settings.ClearsMailPasswordAsync(arguments);
-        await settings.ApplyAsync(arguments, ct);
         return new RequestOutcome(new
         {
             changed = changes.Select(x => x.Name),
             smtpPasswordState = clearsPassword ? "not set" : null
         });
     }
+
+    private static string GetState(IReadOnlyList<SettingChange> changes) =>
+        RequestPreview.HashOf(changes.Select(x => new { x.Name, x.Before }));
 
     private async Task<IReadOnlyList<string>> GetWarningsAsync(SiteSettingsPatch patch)
     {
@@ -99,6 +113,7 @@ public sealed class TestEmailAction(
 public sealed partial class UpdateGoogleSignInAction(
     GoogleAuthSettingsService google,
     ExternalAuthOptionsStore options,
+    BlazorBlogsContext database,
     McpAuditDetails details)
     : McpRequestAction<UpdateGoogleSignInAction.Arguments>
 {
@@ -144,21 +159,31 @@ public sealed partial class UpdateGoogleSignInAction(
             old.Enabled && !next.Enabled
                 ? ["People who have no password here cannot sign in until they set one with \"Forgot your password?\"."]
                 : [],
-            RequestPreview.HashOf(old.Enabled, old.ClientId, !string.IsNullOrWhiteSpace(old.ClientSecret)));
+            GetState(old));
     }
 
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = "Change the Google sign-in settings";
-        var old = await google.GetAsync();
-        details.Before = new { old.Enabled, old.ClientId };
-        await google.SaveAsync(Merge(old, arguments));
+        var before = await database.RunInOneStepAsync(
+            async () =>
+            {
+                var old = await google.GetAsync();
+                context.CheckState(GetState(old));
+                await google.SaveAsync(Merge(old, arguments));
+                return old;
+            },
+            ct);
+        details.Before = new { before.Enabled, before.ClientId };
 
         // The sign-in page reads this store, so a restart is not needed
         var saved = await google.GetAsync();
         options.UpdateGoogle(saved);
         return new RequestOutcome(new { enabled = saved.Enabled, clientId = saved.ClientId });
     }
+
+    private static string GetState(GoogleAuthSettings settings) =>
+        RequestPreview.HashOf(settings.Enabled, settings.ClientId, !string.IsNullOrWhiteSpace(settings.ClientSecret));
 
     // Without the secret: an empty one keeps the saved one
     private static GoogleAuthSettings Merge(GoogleAuthSettings old, Arguments arguments) => new()
@@ -171,7 +196,10 @@ public sealed partial class UpdateGoogleSignInAction(
     private static partial Regex ClientIdPattern();
 }
 
-public sealed partial class UpdatePaymentsAction(StripeSettingsService stripe, McpAuditDetails details)
+public sealed partial class UpdatePaymentsAction(
+    StripeSettingsService stripe,
+    BlazorBlogsContext database,
+    McpAuditDetails details)
     : McpRequestAction<UpdatePaymentsAction.Arguments>
 {
     public sealed record Arguments(
@@ -232,23 +260,32 @@ public sealed partial class UpdatePaymentsAction(StripeSettingsService stripe, M
             null,
             changes,
             warnings,
-            RequestPreview.HashOf(
-                GetValues(old),
-                !string.IsNullOrWhiteSpace(old.SecretKey),
-                !string.IsNullOrWhiteSpace(old.WebhookSecret)));
+            GetState(old));
     }
 
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = "Change the payment settings";
-        var next = await stripe.GetAsync();
-        details.Before = GetValues(next);
-        // Empty keys keep the saved ones
-        next.SecretKey = "";
-        next.WebhookSecret = "";
-        await stripe.SaveAsync(Merge(next, arguments));
+        details.Before = await database.RunInOneStepAsync(
+            async () =>
+            {
+                var next = await stripe.GetAsync();
+                context.CheckState(GetState(next));
+                var old = GetValues(next);
+                // Empty keys keep the saved ones
+                next.SecretKey = "";
+                next.WebhookSecret = "";
+                await stripe.SaveAsync(Merge(next, arguments));
+                return old;
+            },
+            ct);
         return new RequestOutcome(GetValues(await stripe.GetAsync()));
     }
+
+    private static string GetState(StripeSettings settings) => RequestPreview.HashOf(
+        GetValues(settings),
+        !string.IsNullOrWhiteSpace(settings.SecretKey),
+        !string.IsNullOrWhiteSpace(settings.WebhookSecret));
 
     private static object GetValues(StripeSettings settings) => new
     {

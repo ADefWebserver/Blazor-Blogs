@@ -82,13 +82,27 @@ public sealed class McpRequestTests
     }
 
     [Fact]
+    public async Task AnActionThatFindsAChange_MakesTheRequestStale()
+    {
+        await using var host = await StartAsync(new TestAction { Error = new McpToolException(McpErrors.Stale, "Changed") });
+        using var browser = await TestBrowser.SignInAsync(host);
+        var id = await AskForTestAsync(host);
+
+        await browser.ApproveAsync(id);
+
+        var request = await GetAsync(host, id);
+        Assert.Equal("Stale", request.Status);
+        Assert.Equal("Changed", request.Error);
+    }
+
+    [Fact]
     public async Task ADeletedPost_MakesTheRequestStale()
     {
         await using var host = await StartAsync();
         await using var assistant = await host.ConnectAsync();
         using var browser = await TestBrowser.SignInAsync(host);
         var id = await AskAsync(assistant);
-        await host.WithAsync<ContentAdministrationService>(x => x.DeletePostAsync(42, default));
+        await host.WithAsync<ContentAdministrationService>(x => x.DeletePostAsync(42, _ => Task.CompletedTask, default));
 
         await browser.ApproveAsync(id);
 

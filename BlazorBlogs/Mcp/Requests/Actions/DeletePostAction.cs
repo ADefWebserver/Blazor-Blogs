@@ -21,16 +21,23 @@ public sealed class DeletePostAction(ContentAdministrationService content, McpAu
                 new("Content (HTML)", post.ContentHtml, null)
             ],
             ["The post is removed from the site at once. This cannot be undone."],
-            RequestPreview.HashOf(post.Version));
+            GetState(post));
     }
 
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
-        var old = await content.GetPostAsync(arguments.PostId, ct);
-        details.Summary = $"Delete post {old.PostId}";
+        details.Summary = $"Delete post {arguments.PostId}";
+        var old = await content.DeletePostAsync(
+            arguments.PostId,
+            post =>
+            {
+                context.CheckState(GetState(post));
+                return Task.CompletedTask;
+            },
+            ct);
         details.Before = new { old.Title, old.Date, old.CategoryIds, old.SummaryHtml, old.ContentHtml };
-        if (!await content.DeletePostAsync(old.PostId, ct))
-            throw new KeyNotFoundException($"There is no post {old.PostId}.");
         return new RequestOutcome(new { deletedPostId = old.PostId });
     }
+
+    private static string GetState(PostDetails post) => RequestPreview.HashOf(post.Version);
 }

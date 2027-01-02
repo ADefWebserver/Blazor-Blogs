@@ -26,6 +26,12 @@ public sealed class MediaLibraryService(UserContentPaths paths, BlazorBlogsConte
     public const int MaxNameLength = 100;
     private const string Root = "uploads";
 
+    /// <summary>
+    /// Held by everything that adds or deletes files here. Without it, a new file could get
+    /// into a folder between the check of the folder and its deletion.
+    /// </summary>
+    internal static readonly SemaphoreSlim ChangeLock = new(1, 1);
+
     // The first line is what Windows refuses. The second line has a meaning in addresses.
     private const string BadCharacters = "<>:\"/\\|?*" + "#%";
 
@@ -53,7 +59,10 @@ public sealed class MediaLibraryService(UserContentPaths paths, BlazorBlogsConte
     }
 
     /// <summary>A file, or all files of a folder and the folders in it.</summary>
-    public IReadOnlyList<MediaItem> ListFiles(string path)
+    public IReadOnlyList<MediaItem> ListFiles(string path) => ListEntries(path).Where(x => !x.IsFolder).ToList();
+
+    /// <summary>Like <see cref="ListFiles"/>, and also the folders in the folder, which can be empty.</summary>
+    public IReadOnlyList<MediaItem> ListEntries(string path)
     {
         var full = Resolve(path);
         if (File.Exists(full))
@@ -62,7 +71,7 @@ public sealed class MediaLibraryService(UserContentPaths paths, BlazorBlogsConte
             throw NotFound(path);
 
         return new DirectoryInfo(full)
-            .EnumerateFiles("*", new EnumerationOptions
+            .EnumerateFileSystemInfos("*", new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
@@ -82,14 +91,24 @@ public sealed class MediaLibraryService(UserContentPaths paths, BlazorBlogsConte
             throw Invalid($"The folder name {problem}.", "name");
 
         var folder = Resolve(parent);
-        if (folder != RootPath && !Directory.Exists(folder))
-            throw NotFound(parent);
         var full = Path.Combine(folder, name);
-        if (Directory.Exists(full) || File.Exists(full))
-            throw new McpToolException(McpErrors.Conflict, $"{ToPath(full)} already exists.");
 
-        Directory.CreateDirectory(full);
-        return ToPath(full);
+        ChangeLock.Wait();
+        try
+        {
+            // The parent may just have been deleted. Creating it again would be a surprise.
+            if (folder != RootPath && !Directory.Exists(folder))
+                throw NotFound(parent);
+            if (Directory.Exists(full) || File.Exists(full))
+                throw new McpToolException(McpErrors.Conflict, $"{ToPath(full)} already exists.");
+
+            Directory.CreateDirectory(full);
+            return ToPath(full);
+        }
+        finally
+        {
+            ChangeLock.Release();
+        }
     }
 
     /// <summary>Stores a PNG, JPEG, GIF or WebP image. An existing file is never replaced.</summary>
@@ -97,6 +116,28 @@ public sealed class MediaLibraryService(UserContentPaths paths, BlazorBlogsConte
     public async Task<string> SaveImageAsync(Stream content, string fileName, string folder, CancellationToken ct)
     {
         var directory = Resolve(folder);
+        if (directory != RootPath && !Directory.Exists(directory))
+            throw NotFound(folder);
+
+        await ChangeLock.WaitAsync(ct);
+        try
+        {
+            return await SaveImageAsync(content, fileName, folder, directory, ct);
+        }
+        finally
+        {
+            ChangeLock.Release();
+        }
+    }
+
+    private async Task<string> SaveImageAsync(
+        Stream content,
+        string fileName,
+        string folder,
+        string directory,
+        CancellationToken ct)
+    {
+        // Deleted while this call waited
         if (directory != RootPath && !Directory.Exists(directory))
             throw NotFound(folder);
 
@@ -187,18 +228,28 @@ public sealed class MediaLibraryService(UserContentPaths paths, BlazorBlogsConte
     }
 
     /// <summary>Deletes a file, or a folder with everything in it.</summary>
-    public void Delete(string path)
+    /// <param name="beforeDelete">Gets what <see cref="ListEntries"/> returns. If it throws, nothing is deleted.</param>
+    public void Delete(string path, Action<IReadOnlyList<MediaItem>> beforeDelete = null)
     {
         var full = Resolve(path);
         if (full == RootPath)
             throw Invalid("The folder uploads itself cannot be deleted.", "path");
 
-        if (File.Exists(full))
-            File.Delete(full);
-        else if (Directory.Exists(full))
-            Directory.Delete(full, true);
-        else
-            throw NotFound(path);
+        ChangeLock.Wait();
+        try
+        {
+            beforeDelete?.Invoke(ListEntries(path));
+            if (File.Exists(full))
+                File.Delete(full);
+            else if (Directory.Exists(full))
+                Directory.Delete(full, true);
+            else
+                throw NotFound(path);
+        }
+        finally
+        {
+            ChangeLock.Release();
+        }
     }
 
     private string RootPath => Path.GetFullPath(paths.UploadsPath).TrimEnd(Path.DirectorySeparatorChar);

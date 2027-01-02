@@ -70,14 +70,7 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             return null;
 
         return new UserDetails(
-            new UserSummary(
-                user.Id,
-                user.UserName,
-                user.Email,
-                user.DisplayName,
-                await users.IsInRoleAsync(user, AdministratorsRole),
-                user.EmailConfirmed,
-                user.NewsletterSubscriber),
+            GetSummary(user, await users.IsInRoleAsync(user, AdministratorsRole)),
             await users.HasPasswordAsync(user),
             await users.IsLockedOutAsync(user),
             await IsLastAdministratorAsync(users, user.Id));
@@ -134,14 +127,7 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             .Select(x => x.Id)
             .ToHashSet();
         return new PagedResult<UserSummary>(
-            items.Select(x => new UserSummary(
-                x.Id,
-                x.UserName,
-                x.Email,
-                x.DisplayName,
-                administrators.Contains(x.Id),
-                x.EmailConfirmed,
-                x.NewsletterSubscriber)).ToList(),
+            items.Select(x => GetSummary(x, administrators.Contains(x.Id))).ToList(),
             page,
             pageSize,
             await rows.CountAsync(cancellationToken));
@@ -233,10 +219,15 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
         return new UserChangeResult(true, user.Id, null, applied);
     }
 
+    /// <param name="beforeSave">
+    /// Gets the stored user. If it throws, nothing is changed. Saving fails if the account
+    /// was changed after this.
+    /// </param>
     public async Task<UserChangeResult> UpdateAsync(
         string userId,
         UserPatch patch,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<UserSummary> beforeSave = null)
     {
         await ChangeLock.WaitAsync(cancellationToken);
         try
@@ -249,10 +240,11 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             if (user is null)
                 return Refused(userId, UserNotFoundError);
 
+            var isAdministrator = await users.IsInRoleAsync(user, AdministratorsRole);
+            beforeSave?.Invoke(GetSummary(user, isAdministrator));
+
             if (await RemovesLastAdministratorAsync(users, user, patch))
                 return Refused(userId, LastAdministratorError);
-
-            var isAdministrator = await users.IsInRoleAsync(user, AdministratorsRole);
 
             var subscriptionChanged = patch.NewsletterSubscriber is bool subscribed
                 && subscribed != user.NewsletterSubscriber;
@@ -308,9 +300,14 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             : Failed(userId, reset, []);
     }
 
+    /// <param name="beforeDelete">
+    /// Gets the stored user. If it throws, nothing is deleted. Deleting fails if the account
+    /// was changed after this.
+    /// </param>
     public async Task<UserChangeResult> DeleteAsync(
         string userId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<UserSummary> beforeDelete = null)
     {
         await ChangeLock.WaitAsync(cancellationToken);
         try
@@ -321,6 +318,8 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             var user = await users.FindByIdAsync(userId);
             if (user is null)
                 return Refused(userId, UserNotFoundError);
+
+            beforeDelete?.Invoke(GetSummary(user, await users.IsInRoleAsync(user, AdministratorsRole)));
 
             if (await IsLastAdministratorAsync(users, user.Id))
                 return Refused(userId, LastAdministratorError);
@@ -361,6 +360,15 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
         scope.ServiceProvider
             .GetRequiredService<NewsletterSubscriptionService>()
             .LogSourceAsync(user.Id, "Admin", user.NewsletterSubscriber);
+
+    private static UserSummary GetSummary(ApplicationUser user, bool isAdministrator) => new(
+        user.Id,
+        user.UserName,
+        user.Email,
+        user.DisplayName,
+        isAdministrator,
+        user.EmailConfirmed,
+        user.NewsletterSubscriber);
 
     private static UserManager<ApplicationUser> GetUserManager(AsyncServiceScope scope) =>
         scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();

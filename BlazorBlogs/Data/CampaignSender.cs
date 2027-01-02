@@ -23,7 +23,7 @@ public sealed class CampaignSender(
         string baseUrl,
         Func<int, int, Task> progress,
         CancellationToken cancellationToken,
-        Func<bool> stopRequested = null)
+        Func<Task<bool>> stopRequested = null)
     {
         var failures = new List<CampaignRecipientFailure>();
         var sent = 0;
@@ -32,7 +32,7 @@ public sealed class CampaignSender(
 
         for (var index = 0; index < recipients.Count; index++)
         {
-            if (cancellationToken.IsCancellationRequested || stopRequested?.Invoke() == true)
+            if (cancellationToken.IsCancellationRequested || (stopRequested is not null && await stopRequested()))
             {
                 cancelled = true;
                 break;

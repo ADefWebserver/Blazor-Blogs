@@ -29,35 +29,46 @@ public sealed class DeleteNewsletterAction(
             [campaigns.Count == 0
                 ? "This cannot be undone."
                 : $"Its {campaigns.Count} campaigns and their send records are deleted too. This cannot be undone."],
-            RequestPreview.HashOf(newsletter.Version, campaigns.Count));
+            GetState(newsletter, campaigns));
     }
 
     protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext runContext, CancellationToken ct)
     {
-        var old = await content.GetNewsletterAsync(arguments.NewsletterId, ct);
-        details.Summary = $"Delete newsletter {old.NewsletterId}";
-        details.Before = new { old.Title, old.Date, old.ContentHtml };
+        details.Summary = $"Delete newsletter {arguments.NewsletterId}";
 
-        // Nobody can start to send one of its campaigns until the newsletter is gone
-        var leases = new List<IDisposable>();
+        // Nobody can start to send one of its campaigns until the newsletter is gone. The check
+        // can run twice, so a campaign that is already held is skipped.
+        var leases = new Dictionary<int, IDisposable>();
         try
         {
-            foreach (var campaignId in await GetCampaignIdsAsync(old.NewsletterId, ct))
-                leases.Add(registry.TryBegin(campaignId)
-                    ?? throw new McpToolException(McpErrors.Busy, "A campaign of this newsletter is being sent right now."));
-
-            if (!await content.DeleteNewsletterAsync(old.NewsletterId, ct))
-                throw new KeyNotFoundException($"There is no newsletter {old.NewsletterId}.");
+            var old = await content.DeleteNewsletterAsync(
+                arguments.NewsletterId,
+                async newsletter =>
+                {
+                    var campaigns = await GetCampaignIdsAsync(newsletter.NewsletterId, ct);
+                    runContext.CheckState(GetState(newsletter, campaigns));
+                    foreach (var campaignId in campaigns.Where(x => !leases.ContainsKey(x)))
+                        leases[campaignId] = registry.TryBegin(campaignId)
+                            ?? throw new McpToolException(McpErrors.Busy, "A campaign of this newsletter is being sent right now.");
+                },
+                ct);
+            details.Before = new { old.Title, old.Date, old.ContentHtml };
+            return new RequestOutcome(new { deletedNewsletterId = old.NewsletterId });
         }
         finally
         {
-            foreach (var lease in leases)
+            foreach (var lease in leases.Values)
                 lease.Dispose();
         }
-
-        return new RequestOutcome(new { deletedNewsletterId = old.NewsletterId });
     }
 
+    private static string GetState(NewsletterDetails newsletter, IReadOnlyList<int> campaigns) =>
+        RequestPreview.HashOf(newsletter.Version, campaigns);
+
     private Task<List<int>> GetCampaignIdsAsync(int newsletterId, CancellationToken ct) =>
-        context.NewslettersCampain.Where(x => x.NewsletterId == newsletterId).Select(x => x.Id).ToListAsync(ct);
+        context.NewslettersCampain
+            .Where(x => x.NewsletterId == newsletterId)
+            .Select(x => x.Id)
+            .OrderBy(x => x)
+            .ToListAsync(ct);
 }

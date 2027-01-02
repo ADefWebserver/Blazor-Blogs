@@ -119,11 +119,7 @@ public sealed class CampaignDispatchServiceTests
     {
         await using var site = await CampaignSite.StartAsync(subscribers: 2);
         await site.Browser.ApproveAsync(await site.AskAsync());
-        await site.Host.WithAsync<BlazorBlogsContext>(async x =>
-        {
-            (await x.Newsletters.SingleAsync()).NewsletterContent = "<p>Other</p>";
-            await x.SaveChangesAsync();
-        });
+        await SetTextAsync(site, "<p>Other</p>");
 
         var reply = await site.SendAsync();
 
@@ -278,11 +274,206 @@ public sealed class CampaignDispatchServiceTests
                 (await x.GetContentAsync(CampaignSite.CampaignId, default)).Hash,
                 0,
                 20,
+                () => Task.FromResult(true),
+                _ => Task.CompletedTask,
                 gone.Token));
 
         Assert.Equal(new CampaignBatchResult(2, 0, 3, false, "disconnected"), batch);
         Assert.Equal(2, await site.Host.DbAsync(x => x.NewslettersLogs.CountAsync(y => y.LogType == "Email Sent")));
         Assert.Equal(0, await site.Host.DbAsync(x => x.NewslettersLogs.CountAsync(y => y.LogType != "Email Sent")));
+    }
+
+    [Theory]
+    [InlineData("cancelled", "Cancelled")]
+    [InlineData("token revoked", "Cancelled")]
+    [InlineData("other token revoked", "Approved")]
+    [InlineData("role removed", "Approved")]
+    [InlineData("turned off", "Approved")]
+    public async Task AnApprovalThatEndsDuringABatch_StopsItBeforeTheNextEmail(string change, string status)
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 5);
+        await using var other = await site.Host.ConnectAsync();
+        var id = await site.AskAsync();
+        await site.Browser.ApproveAsync(id);
+        site.Mail.Accepted = _ =>
+        {
+            if (site.Mail.Recipients.Count == 2)
+                Task.Run(ChangeAsync).GetAwaiter().GetResult();
+        };
+
+        var batch = change == "other token revoked"
+            ? await other.CallAsync("send_campaign_batch", new { campaignId = CampaignSite.CampaignId })
+            : await site.SendAsync();
+
+        Assert.False(batch.IsError, batch.Message);
+        Assert.Equal(2, batch.Json.GetProperty("sent").GetInt32());
+        Assert.Equal(3, batch.Json.GetProperty("remaining").GetInt32());
+        Assert.Equal("approval_ended", batch.Json.GetProperty("stoppedBecause").GetString());
+        Assert.StartsWith("Stop.", batch.Json.GetProperty("next").GetString());
+        Assert.Equal(2, site.Mail.Recipients.Count);
+        Assert.Equal(2, await site.Host.DbAsync(x => x.NewslettersLogs.CountAsync(y => y.LogType == "Email Sent")));
+        // The two emails are counted, also if the request has ended in the meantime
+        var request = await site.GetRequestAsync(id);
+        Assert.Equal(status, request.Status);
+        Assert.Equal(status == "Cancelled" ? "{\"sent\":2,\"failed\":0}" : null, request.ResultJson);
+        Assert.Contains("\"sent\":2", await site.Host.DbAsync(x => x.McpRequests.Select(y => y.ProgressJson).SingleAsync()));
+
+        async Task ChangeAsync()
+        {
+            switch (change)
+            {
+                case "cancelled":
+                    Assert.True(await site.Host.WithAsync<McpRequestService, bool>(x => x.CancelAsync(id, null, default)));
+                    break;
+                case "token revoked":
+                    await site.Host.WithAsync<McpTokenService>(x => x.RevokeAsync(site.Assistant.TokenId));
+                    break;
+                case "other token revoked":
+                    await site.Host.WithAsync<McpTokenService>(x => x.RevokeAsync(other.TokenId));
+                    break;
+                case "role removed":
+                    await site.Host.ChangeUserAsync(site.Host.AdministratorId, (users, user) =>
+                        users.RemoveFromRoleAsync(user, UserAdministrationService.AdministratorsRole));
+                    break;
+                default:
+                    await site.Host.SetSettingAsync("McpEnabled", "False");
+                    break;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TheNumbersOfABatch_AreSavedBeforeAnotherBatchCanStart()
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 2);
+        var registry = site.Host.Services.GetRequiredService<CampaignSendRegistry>();
+        var saved = new List<(CampaignBatchResult Batch, bool IsHeld)>();
+
+        var batch = await site.Host.WithAsync<CampaignDispatchService, CampaignBatchResult>(async x =>
+            await x.SendBatchAsync(
+                CampaignSite.CampaignId,
+                (await x.GetContentAsync(CampaignSite.CampaignId, default)).Hash,
+                0,
+                20,
+                () => Task.FromResult(true),
+                result =>
+                {
+                    saved.Add((result, registry.IsActive(CampaignSite.CampaignId)));
+                    return Task.CompletedTask;
+                },
+                default));
+
+        Assert.Equal((batch, true), Assert.Single(saved));
+        Assert.False(registry.IsActive(CampaignSite.CampaignId));
+    }
+
+    [Fact]
+    public async Task TwoAssistantsAtTheSameTime_CountEveryEmailOnce()
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 12);
+        await using var other = await site.Host.ConnectAsync();
+        var id = await site.AskAsync();
+        await site.Browser.ApproveAsync(id);
+
+        async Task SendAllAsync(TestAssistant assistant)
+        {
+            while (true)
+            {
+                var reply = await assistant.CallAsync("send_campaign_batch", new { campaignId = CampaignSite.CampaignId, maxRecipients = 1 });
+                if (reply.Code == "needs_approval")
+                    return;
+                Assert.Contains(reply.Code, new[] { null, "busy" });
+                // A token may only call so many tools in a minute
+                if (reply.IsError)
+                    await Task.Delay(100);
+            }
+        }
+        await Task.WhenAll(SendAllAsync(site.Assistant), SendAllAsync(other));
+
+        var request = await site.GetRequestAsync(id);
+        Assert.Equal("Done", request.Status);
+        Assert.Equal("{\"sent\":12,\"failed\":0}", request.ResultJson);
+        Assert.Equal(Enumerable.Range(0, 12).Select(Address), site.Mail.Recipients.Order());
+    }
+
+    [Fact]
+    public async Task AnotherAdministrator_IsToldAboutTheOpenRequest()
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 1);
+        var second = await site.Host.AddUserAsync("second");
+        await using var other = await site.Host.ConnectAsync(userId: second);
+        var id = await site.AskAsync();
+        Task<ToolReply> AskAsync() =>
+            other.CallAsync("request_campaign_send", new { campaignId = CampaignSite.CampaignId, reason = "x" });
+
+        var waiting = await AskAsync();
+        await site.Browser.ApproveAsync(id);
+        var approved = await AskAsync();
+        await site.Assistant.GetAsync("cancel_request", new { requestId = id });
+        var free = await AskAsync();
+
+        Assert.Equal("conflict", waiting.Code);
+        Assert.Contains("Assistants page", waiting.Message);
+        Assert.DoesNotContain(id.ToString(), waiting.Message);
+        Assert.Equal("conflict", approved.Code);
+        Assert.Equal("Waiting", free.Json.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task ARequestForAnOlderText_IsNotReused()
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 1);
+        var first = await site.AskAsync();
+        await SetTextAsync(site, "<p>It opens in June.</p>");
+        var second = await site.AskAsync();
+        var again = await site.AskAsync();
+
+        await site.Browser.ApproveAsync(first);
+        await site.Browser.ApproveAsync(second);
+        await site.SendAsync();
+
+        Assert.NotEqual(first, second);
+        Assert.Equal(second, again);
+        Assert.Equal("Stale", (await site.GetRequestAsync(first)).Status);
+        Assert.Equal("Done", (await site.GetRequestAsync(second)).Status);
+        Assert.Single(site.Mail.Messages);
+    }
+
+    [Fact]
+    public async Task OfTwoApprovals_TheOneForTheStoredTextIsUsed()
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 1);
+        var may = await site.AskAsync();
+        await site.Browser.ApproveAsync(may);
+        await SetTextAsync(site, "<p>It opens in June.</p>");
+        var june = await site.AskAsync();
+        await site.Browser.ApproveAsync(june);
+        await SetTextAsync(site, "<p>It opens in May.</p>");
+
+        var batch = await site.SendAsync();
+
+        Assert.False(batch.IsError, batch.Message);
+        Assert.Equal("Done", (await site.GetRequestAsync(may)).Status);
+        Assert.Equal("Approved", (await site.GetRequestAsync(june)).Status);
+        Assert.Single(site.Mail.Messages);
+    }
+
+    [Fact]
+    public async Task ATextThatChangesWhileItIsApproved_IsNotTheApprovedOne()
+    {
+        await using var site = await CampaignSite.StartAsync(subscribers: 1);
+        var arguments = McpJson.ToElement(new { campaignId = CampaignSite.CampaignId });
+
+        await site.Host.WithAsync<IServiceProvider>(async services =>
+        {
+            var action = services.GetRequiredKeyedService<IMcpRequestAction>("campaign_send");
+            var approved = await action.PreviewAsync(arguments, default);
+            await SetTextAsync(site, "<p>Other</p>");
+
+            var outcome = await action.RunAsync(arguments, new RequestRunContext("", "", "", "", approved.StateHash), default);
+
+            Assert.Equal(approved.StateHash, Assert.IsType<CampaignProgress>(outcome.Result).ContentHash);
+        });
     }
 
     [Fact]
@@ -375,6 +566,12 @@ public sealed class CampaignDispatchServiceTests
         Assert.Equal(0, await site.Host.DbAsync(x => x.NewslettersCampain.CountAsync()));
         Assert.Equal(0, await site.Host.DbAsync(x => x.NewslettersLogs.CountAsync()));
     }
+
+    private static Task SetTextAsync(CampaignSite site, string html) => site.Host.WithAsync<BlazorBlogsContext>(async x =>
+    {
+        (await x.Newsletters.SingleAsync()).NewsletterContent = html;
+        await x.SaveChangesAsync();
+    });
 
     private static string Address(int number) => $"reader{number:00}@example.com";
 

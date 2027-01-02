@@ -12,11 +12,13 @@ public sealed class DeleteMediaAction(MediaLibraryService media, McpAuditDetails
     protected override async Task<RequestPreview> PreviewAsync(Arguments arguments, CancellationToken ct)
     {
         var isFolder = media.IsFolder(arguments.Path);
-        var path = arguments.Path.Replace('\\', '/').TrimEnd('/');
+        var path = GetPath(arguments);
         if (isFolder && media.List(path).Path is "uploads")
             throw ContentAdministrationService.Invalid("The folder uploads itself cannot be deleted.", "path");
 
-        var files = media.ListFiles(path);
+        var entries = media.ListEntries(path);
+        var files = entries.Where(x => !x.IsFolder).ToList();
+        var folders = entries.Where(x => x.IsFolder).ToList();
         var usage = await media.FindUsageAsync(path, ct);
         var warnings = new List<string> { "This cannot be undone." };
         if (usage.IsUsed)
@@ -31,18 +33,34 @@ public sealed class DeleteMediaAction(MediaLibraryService media, McpAuditDetails
                 new("Number of files", files.Count.ToString(), null),
                 new("Files", string.Join("\n", files.Take(MaxListedFiles).Select(x => $"{x.Path} ({x.Size:N0} bytes)"))
                     + (files.Count > MaxListedFiles ? $"\nand {files.Count - MaxListedFiles} more" : ""), null),
+                .. folders.Count == 0 ? (RequestChange[])[] :
+                [
+                    new("Folders in it", string.Join("\n", folders.Take(MaxListedFiles).Select(x => x.Path))
+                        + (folders.Count > MaxListedFiles ? $"\nand {folders.Count - MaxListedFiles} more" : ""), null)
+                ],
                 new("Used in", Describe(usage), null)
             ],
             warnings,
-            RequestPreview.HashOf(path, files.Select(x => new { x.Path, x.Size, x.ChangedUtc })));
+            GetState(path, entries, usage));
     }
 
-    protected override Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
+    protected override async Task<RequestOutcome> RunAsync(Arguments arguments, RequestRunContext context, CancellationToken ct)
     {
         details.Summary = $"Delete {McpText.Cut(arguments.Path, 300)}";
-        media.Delete(arguments.Path);
-        return Task.FromResult(new RequestOutcome(new { deletedPath = arguments.Path }));
+        var path = GetPath(arguments);
+        var usage = await media.FindUsageAsync(path, ct);
+        media.Delete(path, entries => context.CheckState(GetState(path, entries, usage)));
+        return new RequestOutcome(new { deletedPath = arguments.Path });
     }
+
+    private static string GetPath(Arguments arguments) => arguments.Path.Replace('\\', '/').TrimEnd('/');
+
+    // Everything that the approver has seen. The time of a folder is left out: it also
+    // changes when nothing in the list does.
+    private static string GetState(string path, IReadOnlyList<MediaItem> entries, MediaUsage usage) => RequestPreview.HashOf(
+        path,
+        entries.Select(x => new { x.Path, x.IsFolder, x.Size, ChangedUtc = x.IsFolder ? (DateTime?)null : x.ChangedUtc }),
+        Describe(usage));
 
     private static string Describe(MediaUsage usage)
     {

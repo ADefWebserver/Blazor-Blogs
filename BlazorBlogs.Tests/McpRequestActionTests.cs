@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using BlazorBlogs.Data;
 using BlazorBlogs.Data.Models;
+using BlazorBlogs.Mcp;
 using BlazorBlogs.Mcp.Requests;
 using BlazorBlogs.Tests.Support;
 using Microsoft.AspNetCore.Identity;
@@ -55,6 +56,45 @@ public sealed class McpRequestActionTests
         Assert.Equal(1, (await site.Assistant.GetAsync("list_media")).GetProperty("total").GetInt32());
     }
 
+    [Fact]
+    public async Task AFolderWithANewEmptyFolder_MakesTheRequestStale()
+    {
+        await using var site = await TestSite.StartAsync();
+        await site.Assistant.GetAsync("create_media_folder", new { name = "trip" });
+        await site.Assistant.GetAsync("create_media_folder", new { parent = "uploads/trip", name = "day 1" });
+        var first = await site.AskAsync("request_delete_media", new { path = "uploads/trip", reason = "Old" });
+        await site.Assistant.GetAsync("create_media_folder", new { parent = "uploads/trip", name = "day 2" });
+        var second = await site.AskAsync("request_delete_media", new { path = "uploads/trip", reason = "Old" });
+
+        await site.Browser.ApproveAsync(first);
+        var kept = await site.Assistant.GetAsync("list_media", new { folder = "uploads/trip" });
+        await site.Browser.ApproveAsync(second);
+
+        Assert.Equal("Stale", (await site.GetRequestAsync(first)).Status);
+        Assert.Equal(2, kept.GetProperty("total").GetInt32());
+        var request = await site.GetRequestAsync(second);
+        Assert.Equal("uploads/trip/day 1\nuploads/trip/day 2", request.Changes.Single(x => x.Label == "Folders in it").Before);
+        Assert.Equal("Done", request.Status);
+    }
+
+    [Fact]
+    public async Task APictureThatIsUsedInTheMeantime_MakesTheRequestStale()
+    {
+        await using var site = await TestSite.StartAsync();
+        await site.Assistant.GetAsync("create_media_folder", new { name = "trip" });
+        await SaveImageAsync(site, "a.png");
+        var id = await site.AskAsync("request_delete_media", new { path = "uploads/trip/a.png", reason = "Not used" });
+        await site.Host.AddAsync(new Blogs
+        {
+            BlogId = 1, BlogTitle = "", BlogSummary = "", BlogUserName = "", BlogContent = "<img src=\"uploads/trip/a.png\">"
+        });
+
+        await site.Browser.ApproveAsync(id);
+
+        Assert.Equal("Stale", (await site.GetRequestAsync(id)).Status);
+        Assert.Equal(1, (await site.Assistant.GetAsync("list_media", new { folder = "uploads/trip" })).GetProperty("total").GetInt32());
+    }
+
     [Theory]
     [InlineData("uploads", "validation_failed")]
     [InlineData("uploads/../themes", "validation_failed")]
@@ -103,6 +143,27 @@ public sealed class McpRequestActionTests
         Assert.False(File.Exists(file));
     }
 
+    // The Downloads page keeps its services, and with them what it has saved before
+    [Fact]
+    public async Task ThePageOfTheDownloads_CanSetAnEarlierValueAgain()
+    {
+        await using var site = await TestSite.StartAsync();
+        await AddDownloadAsync(site);
+
+        await site.Host.WithAsync<DownloadAdministrationService>(async page =>
+        {
+            async Task SaveAsync(decimal price) => await page.UpdateAsync(
+                8, (await page.GetAsync(8, default)).Version, new DownloadPatch("Plan", price, "Old"), _ => Task.CompletedTask, default);
+
+            await SaveAsync(6);
+            var version = (await site.Assistant.GetAsync("get_download", new { downloadId = 8 })).GetProperty("version").GetString();
+            await site.Assistant.GetAsync("update_download", new { downloadId = 8, version, price = 9 });
+            await SaveAsync(6);
+        });
+
+        Assert.Equal(6, await site.Host.DbAsync(x => x.Files.Select(y => y.Price).SingleAsync()));
+    }
+
     [Theory]
     [InlineData("Paid")]
     [InlineData("Refunded")]
@@ -119,8 +180,8 @@ public sealed class McpRequestActionTests
 
         var refused = await site.Assistant.CallAsync("request_delete_download", new { downloadId = 8, reason = "Old" });
         await site.Browser.ApproveAsync(early);
-        var page = await Assert.ThrowsAsync<BlazorBlogs.Mcp.McpToolException>(() =>
-            site.Host.WithAsync<DownloadAdministrationService>(x => x.DeleteAsync(8, default)));
+        var page = await Assert.ThrowsAsync<McpToolException>(() =>
+            site.Host.WithAsync<DownloadAdministrationService>(x => x.DeleteAsync(8, _ => Task.CompletedTask, default)));
 
         Assert.Equal("conflict", refused.Code);
         Assert.Contains((await site.GetRequestAsync(early)).Status, new[] { "Stale", "Failed" });
@@ -624,6 +685,117 @@ public sealed class McpRequestActionTests
     public async Task ARequest_ChangesNothingElse(string tool, string values)
     {
         await using var site = await TestSite.StartAsync(withMail: true);
+        var arguments = await SeedAsync(site, tool, values);
+        arguments["reason"] = "x";
+        var before = await TakeSnapshotAsync(site);
+
+        var reply = await site.Assistant.CallAsync(tool, arguments);
+
+        Assert.False(reply.IsError, reply.Message);
+        Assert.Equal("Waiting", reply.Json.GetProperty("status").GetString());
+        Assert.Equal(before, await TakeSnapshotAsync(site));
+        Assert.Empty(site.Mail.Messages);
+        Assert.Equal(1, await site.Host.DbAsync(x => x.McpRequests.CountAsync()));
+        Assert.Equal(1, await site.Host.DbAsync(x => x.McpAuditLog.CountAsync(y => y.Tool == tool)));
+    }
+
+    // Left out: actions that overwrite nothing (create_user, clear_logs, and the two that only
+    // send an email), delete_theme, whose files never change, and campaign_send, which sends nothing
+    [Theory]
+    [InlineData("request_delete_post")]
+    [InlineData("request_delete_category")]
+    [InlineData("request_delete_media")]
+    [InlineData("request_delete_download")]
+    [InlineData("request_delete_newsletter")]
+    [InlineData("request_campaign_test")]
+    [InlineData("request_update_user")]
+    [InlineData("request_delete_user")]
+    [InlineData("request_update_site_settings")]
+    [InlineData("request_update_google_signin")]
+    [InlineData("request_update_payments")]
+    [InlineData("request_activate_theme")]
+    [InlineData("request_deactivate_theme")]
+    public async Task AChangeRightBeforeTheAction_IsNotLost(string tool)
+    {
+        await using var site = await TestSite.StartAsync(withMail: true);
+        var values = (string)AllRequests.Single(x => (string)x[0] == tool)[1];
+        var arguments = McpJson.ToElement(await SeedAsync(site, tool, values));
+
+        await site.Host.WithAsync<IServiceProvider>(async services =>
+        {
+            var action = services.GetRequiredKeyedService<IMcpRequestAction>(tool["request_".Length..]);
+            // This is the check of McpRequestService. The change comes after it.
+            var approved = await action.PreviewAsync(arguments, default);
+            await ChangeAsync(site, tool);
+            var changed = await TakeSnapshotAsync(site);
+
+            var error = await Assert.ThrowsAsync<McpToolException>(() => action.RunAsync(
+                arguments,
+                new RequestRunContext(site.Host.AdministratorId, "admin", site.Host.AdministratorId, "https://localhost/", approved.StateHash),
+                default));
+
+            Assert.Equal("stale", error.Code);
+            Assert.Equal(changed, await TakeSnapshotAsync(site));
+            Assert.Empty(site.Mail.Messages);
+        });
+    }
+
+    // What somebody does on the website in the same moment
+    private static Task ChangeAsync(TestSite site, string tool)
+    {
+        switch (tool)
+        {
+            case "request_delete_media":
+                return SaveImageAsync(site, "b.png");
+            case "request_update_user" or "request_delete_user":
+                return site.Host.WithAsync<UserManager<ApplicationUser>>(async users =>
+                {
+                    var user = (await users.FindByNameAsync("reader"))!;
+                    user.DisplayName = "Somebody";
+                    Assert.True((await users.UpdateAsync(user)).Succeeded);
+                });
+            case "request_update_site_settings":
+                return site.Host.SetSettingAsync("ApplicationName", "Changed");
+            case "request_update_google_signin":
+                return site.Host.SetSettingAsync(GoogleAuthSettingsService.ClientIdSetting, "changed");
+            case "request_update_payments":
+                return site.Host.SetSettingAsync("StripeCurrency", "gbp");
+            case "request_activate_theme":
+                return site.Host.WithAsync<BlazorBlogsContext>(async x =>
+                {
+                    var other = (await x.ThemePackages.AsNoTracking().SingleAsync());
+                    other.ThemePackageId = Guid.NewGuid();
+                    other.Slug = "other";
+                    x.Add(other);
+                    x.Add(new Settings { SettingName = "ActiveThemePackageId", SettingValue = other.ThemePackageId.ToString() });
+                    await x.SaveChangesAsync();
+                });
+            case "request_deactivate_theme":
+                return site.Host.SetSettingAsync("ActiveThemePackageId", Guid.NewGuid().ToString());
+            default:
+                return site.Host.WithAsync<BlazorBlogsContext>(async x =>
+                {
+                    if (tool == "request_delete_post")
+                        (await x.Blogs.SingleAsync(y => y.BlogId == 1)).BlogTitle = "Changed";
+                    else if (tool == "request_delete_download")
+                        (await x.Files.SingleAsync(y => y.FileId == 8)).Price = 9;
+                    else if (tool is "request_delete_newsletter" or "request_campaign_test")
+                        (await x.Newsletters.SingleAsync()).NewsletterContent = "<p>Changed</p>";
+                    else
+                    {
+                        // Another post, and the same number of posts
+                        x.Remove(await x.BlogCategory.SingleAsync());
+                        x.Add(new BlogCategory { BlogId = 5, CategoryId = 2 });
+                    }
+
+                    await x.SaveChangesAsync();
+                });
+        }
+    }
+
+    // Something of everything. Returns the arguments with the ids that are only known now.
+    private static async Task<Dictionary<string, object>> SeedAsync(TestSite site, string tool, string values)
+    {
         var reader = await site.Host.AddUserAsync("reader", administrator: false);
         await site.Host.ChangeUserAsync(reader, async (users, user) =>
         {
@@ -640,7 +812,9 @@ public sealed class McpRequestActionTests
                 Id = 13, FileId = 9, BuyerEmail = "joe@example.com", Status = "Paid", Amount = 5, Currency = "usd", StripeSessionId = "cs_test_2"
             },
             new Blogs { BlogId = 1, BlogTitle = "Post", BlogContent = "", BlogSummary = "", BlogUserName = "admin" },
+            new Blogs { BlogId = 5, BlogTitle = "Other", BlogContent = "", BlogSummary = "", BlogUserName = "admin" },
             new Categorys { CategoryId = 2, Title = "Category", Description = "" },
+            new BlogCategory { BlogId = 1, CategoryId = 2 },
             new Newsletters { Id = 3, NewsletterTitle = "News", NewsletterContent = "<p>Hi</p>" },
             new NewslettersCampain { Id = 4, NewsletterId = 3, NewsletterCampainName = "Campaign" });
         await site.Host.WithAsync<BlazorBlogsContext>(async x =>
@@ -651,19 +825,8 @@ public sealed class McpRequestActionTests
         var theme = await ImportThemeAsync(site);
         if (tool == "request_deactivate_theme")
             await site.Host.SetSettingAsync("ActiveThemePackageId", theme.ToString());
-        var arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(
+        return JsonSerializer.Deserialize<Dictionary<string, object>>(
             values.Replace("READER", reader).Replace("THEME", theme.ToString()))!;
-        arguments["reason"] = "x";
-        var before = await TakeSnapshotAsync(site);
-
-        var reply = await site.Assistant.CallAsync(tool, arguments);
-
-        Assert.False(reply.IsError, reply.Message);
-        Assert.Equal("Waiting", reply.Json.GetProperty("status").GetString());
-        Assert.Equal(before, await TakeSnapshotAsync(site));
-        Assert.Empty(site.Mail.Messages);
-        Assert.Equal(1, await site.Host.DbAsync(x => x.McpRequests.CountAsync()));
-        Assert.Equal(1, await site.Host.DbAsync(x => x.McpAuditLog.CountAsync(y => y.Tool == tool)));
     }
 
     // Every row of both databases, without the tables of the server itself, and every file

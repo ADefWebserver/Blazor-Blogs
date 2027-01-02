@@ -24,11 +24,27 @@ public sealed record RequestPreview(
 /// <param name="KeepApproved">Only for sending a campaign: the approval is used in several calls.</param>
 public sealed record RequestOutcome(object Result, bool KeepApproved = false);
 
+/// <param name="StateHash">The fingerprint of the state that was approved.</param>
 public sealed record RequestRunContext(
     string ApproverUserId,
     string ApproverUserName,
     string RequestedByUserId,
-    string BaseUrl);
+    string BaseUrl,
+    string StateHash)
+{
+    /// <summary>
+    /// Throws if the state is not the approved one. An action that overwrites or deletes
+    /// something calls this in the step that saves the change. Nobody can then change
+    /// anything between the check and the change.
+    /// </summary>
+    public void CheckState(string stateHash)
+    {
+        if (stateHash != StateHash)
+            throw new McpToolException(
+                McpErrors.Stale,
+                "Something has changed since the assistant asked, so nothing was done. Ask for the change again.");
+    }
+}
 
 /// <summary>A change that runs after an administrator has approved it on the website.</summary>
 public interface IMcpRequestAction

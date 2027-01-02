@@ -286,7 +286,7 @@ else
         try
         {
             await ScopedServices.GetRequiredService<DownloadAdministrationService>()
-                .DeleteAsync(SelectedDownload.FileId, default);
+                .DeleteAsync(SelectedDownload.FileId, _ => Task.CompletedTask, default);
             await LogAction($"{CurrentUser.Identity?.Name} deleted file {SelectedFile.FilePath}");
             await GetFiles();
             ConfirmDeletePopup = false;

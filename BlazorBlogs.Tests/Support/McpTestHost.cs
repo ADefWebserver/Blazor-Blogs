@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -72,7 +73,9 @@ internal class McpTestHost : WebApplicationFactory<Program>
     {
         RemoveContext<TContext>(services);
         services.AddDbContext<TContext>(options =>
-            options.UseInMemoryDatabase($"{_databaseName}-{name}"));
+            options.UseInMemoryDatabase($"{_databaseName}-{name}")
+                // A database in memory has no transactions
+                .ConfigureWarnings(x => x.Ignore(InMemoryEventId.TransactionIgnoredWarning)));
     }
 
     public static void RemoveContext<TContext>(IServiceCollection services)

@@ -32,6 +32,11 @@ public sealed class McpAuditService(
         McpAuditDetails details,
         CancellationToken ct)
     {
+        // The database step runs again after an error that may pass. Its check of the version
+        // makes sure that the old content is still the same.
+        if (details.StartedAuditId is not null)
+            return;
+
         try
         {
             await using var scope = scopes.CreateAsyncScope();
