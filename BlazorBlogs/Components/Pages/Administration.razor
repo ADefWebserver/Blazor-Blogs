@@ -275,6 +275,16 @@
                 strError = result.Applied.Count == 0
                     ? result.Error
                     : $"{result.Error} Already saved: {string.Join(", ", result.Applied)}.";
+
+                if (isNewUser && result.UserId != null)
+                {
+                    // The account exists now, so that Save continues with it
+                    // instead of creating it again
+                    objUser.Id = result.UserId;
+                    objUser.PasswordHash = "*****";
+                    loadedNewsletterSubscriber = selectedNewsletterSubscriber;
+                }
+
                 return;
             }
 

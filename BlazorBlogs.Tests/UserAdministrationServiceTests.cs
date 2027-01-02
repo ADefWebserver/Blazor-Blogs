@@ -164,7 +164,7 @@ public sealed class UserAdministrationServiceTests
             Password);
 
         Assert.True(result.Succeeded, result.Error);
-        Assert.Equal(["account", "role", "subscription"], result.Applied);
+        Assert.Equal(["account", "subscription", "role"], result.Applied);
         var details = await site.Service.GetAsync(result.UserId);
         Assert.Equal(
             new UserSummary(result.UserId, "writer", "writer@example.com", "Writer", true, true, true),
@@ -239,10 +239,30 @@ public sealed class UserAdministrationServiceTests
 
         Assert.False(result.Succeeded);
         Assert.Equal("Simulated role failure.", result.Error);
-        Assert.Equal(["account"], result.Applied);
+        Assert.Equal(["account", "subscription"], result.Applied);
+        Assert.Equal(["Newsletter subscribed via Admin"], await site.LogActionsAsync());
         var user = (await site.Service.GetAsync(reader)).User;
         Assert.Equal("New name", user.DisplayName);
         Assert.False(user.IsAdministrator);
+    }
+
+    [Fact]
+    public async Task Create_ReturnsTheNewUserWhenTheRoleFails_SoThatThePageCanContinueWithIt()
+    {
+        await using var site = await TestSite.CreateAsync(failRoleChanges: true);
+
+        var result = await site.Service.CreateAsync(
+            "writer",
+            NoChange with { NewsletterSubscriber = true, IsAdministrator = true },
+            Password);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(["account", "subscription"], result.Applied);
+        Assert.Equal("writer", (await site.Service.GetAsync(result.UserId)).User.UserName);
+        Assert.Contains(
+            "objUser.Id = result.UserId;",
+            File.ReadAllText(Path.Combine(
+                FindRepositoryRoot(), "BlazorBlogs", "Components", "Pages", "Administration.razor")));
     }
 
     [Fact]

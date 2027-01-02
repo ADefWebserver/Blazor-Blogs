@@ -12,7 +12,7 @@ public sealed record UserPatch(
 
 /// <summary>
 /// The outcome of a change. <see cref="Applied"/> names the steps that are already saved
-/// ("account", "role", "subscription"), because they are separate saves.
+/// ("account", "subscription", "role"), because they are separate saves.
 /// </summary>
 public sealed record UserChangeResult(
     bool Succeeded,
@@ -108,18 +108,19 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             return Failed(null, created, applied);
         applied.Add("account");
 
+        // The choice is saved with the account, so log it before a later step can fail.
+        if (user.NewsletterSubscriber)
+        {
+            await LogSubscriptionAsync(scope, user);
+            applied.Add("subscription");
+        }
+
         if (values.IsAdministrator == true)
         {
             var added = await users.AddToRoleAsync(user, AdministratorsRole);
             if (!added.Succeeded)
                 return Failed(user.Id, added, applied);
             applied.Add("role");
-        }
-
-        if (user.NewsletterSubscriber)
-        {
-            await LogSubscriptionAsync(scope, user);
-            applied.Add("subscription");
         }
 
         return new UserChangeResult(true, user.Id, null, applied);
@@ -161,6 +162,13 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
                 return Failed(userId, updated, applied);
             applied.Add("account");
 
+            // The choice is saved with the account, so log it before a later step can fail.
+            if (subscriptionChanged)
+            {
+                await LogSubscriptionAsync(scope, user);
+                applied.Add("subscription");
+            }
+
             if (patch.IsAdministrator is bool administrator && administrator != isAdministrator)
             {
                 var roleChanged = administrator
@@ -169,12 +177,6 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
                 if (!roleChanged.Succeeded)
                     return Failed(userId, roleChanged, applied);
                 applied.Add("role");
-            }
-
-            if (subscriptionChanged)
-            {
-                await LogSubscriptionAsync(scope, user);
-                applied.Add("subscription");
             }
 
             return new UserChangeResult(true, userId, null, applied);
