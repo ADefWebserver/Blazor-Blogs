@@ -31,6 +31,10 @@ namespace BlazorBlogs.Data
         public virtual DbSet<Settings> Settings { get; set; }
         public virtual DbSet<StripeRefundEvents> StripeRefundEvents { get; set; }
         public virtual DbSet<ThemePackage> ThemePackages { get; set; }
+        public virtual DbSet<McpAccessToken> McpAccessTokens { get; set; }
+        public virtual DbSet<McpRequest> McpRequests { get; set; }
+        public virtual DbSet<McpUpload> McpUploads { get; set; }
+        public virtual DbSet<McpAuditEntry> McpAuditLog { get; set; }
 
         public virtual DbSet<Newsletters> Newsletters { get; set; }
 
@@ -319,6 +323,88 @@ namespace BlazorBlogs.Data
                 entity.HasIndex(e => new { e.Slug, e.Version })
                     .IsUnique()
                     .HasDatabaseName("UQ_ThemePackages_Package");
+            });
+
+            modelBuilder.Entity<McpAccessToken>(entity =>
+            {
+                entity.ToTable("McpAccessTokens");
+                entity.HasKey(e => e.TokenId);
+                entity.Property(e => e.TokenId).ValueGeneratedNever();
+                entity.Property(e => e.UserId).IsRequired().HasMaxLength(450);
+                entity.Property(e => e.Name).IsRequired().HasMaxLength(100);
+                entity.Property(e => e.TokenHash).IsRequired().HasColumnType("char(64)");
+                entity.Property(e => e.Prefix).IsRequired().HasMaxLength(16);
+                entity.Property(e => e.Access).IsRequired().HasMaxLength(10);
+                entity.Property(e => e.CreatedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.ExpiresUtc).HasColumnType("datetime2");
+                entity.Property(e => e.LastUsedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.RevokedUtc).HasColumnType("datetime2");
+                entity.HasIndex(e => e.TokenHash)
+                    .IsUnique()
+                    .HasDatabaseName("UQ_McpAccessTokens_Hash");
+            });
+
+            modelBuilder.Entity<McpRequest>(entity =>
+            {
+                entity.ToTable("McpRequests");
+                entity.HasKey(e => e.RequestId);
+                entity.Property(e => e.RequestId).ValueGeneratedNever();
+                entity.Property(e => e.TokenName).IsRequired().HasMaxLength(100);
+                entity.Property(e => e.RequestedByUserId).IsRequired().HasMaxLength(450);
+                entity.Property(e => e.RequestedBy).IsRequired().HasMaxLength(256);
+                entity.Property(e => e.Action).IsRequired().HasMaxLength(60);
+                entity.Property(e => e.ArgumentsJson).IsRequired();
+                entity.Property(e => e.ArgumentsHash).IsRequired().HasColumnType("char(64)");
+                entity.Property(e => e.TargetId).HasMaxLength(450);
+                entity.Property(e => e.Summary).IsRequired().HasMaxLength(500);
+                entity.Property(e => e.PreviewJson).IsRequired();
+                entity.Property(e => e.StateHash).IsRequired().HasColumnType("char(64)");
+                entity.Property(e => e.Reason).IsRequired().HasMaxLength(500);
+                // Two administrators cannot decide the same request
+                entity.Property(e => e.Status).IsRequired().HasMaxLength(12).IsConcurrencyToken();
+                entity.Property(e => e.CreatedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.ExpiresUtc).HasColumnType("datetime2");
+                entity.Property(e => e.DecidedBy).HasMaxLength(256);
+                entity.Property(e => e.DecidedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.FinishedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.Error).HasMaxLength(1000);
+                entity.HasIndex(e => new { e.Status, e.CreatedUtc })
+                    .HasDatabaseName("IX_McpRequests_Status");
+            });
+
+            modelBuilder.Entity<McpUpload>(entity =>
+            {
+                entity.ToTable("McpUploads");
+                entity.HasKey(e => e.UploadId);
+                entity.Property(e => e.UploadId).ValueGeneratedNever();
+                entity.Property(e => e.TokenName).IsRequired().HasMaxLength(100);
+                entity.Property(e => e.RequestedByUserId).IsRequired().HasMaxLength(450);
+                entity.Property(e => e.RequestedBy).IsRequired().HasMaxLength(256);
+                entity.Property(e => e.Kind).IsRequired().HasMaxLength(10);
+                entity.Property(e => e.DetailsJson).IsRequired();
+                // A double click stores one file
+                entity.Property(e => e.Status).IsRequired().HasMaxLength(12).IsConcurrencyToken();
+                entity.Property(e => e.CreatedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.ExpiresUtc).HasColumnType("datetime2");
+                entity.Property(e => e.StartedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.FinishedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.Error).HasMaxLength(1000);
+            });
+
+            modelBuilder.Entity<McpAuditEntry>(entity =>
+            {
+                entity.ToTable("McpAuditLog");
+                entity.HasKey(e => e.AuditId);
+                entity.Property(e => e.CreatedUtc).HasColumnType("datetime2");
+                entity.Property(e => e.TokenName).HasMaxLength(100);
+                entity.Property(e => e.UserName).IsRequired().HasMaxLength(256);
+                entity.Property(e => e.Tool).IsRequired().HasMaxLength(60);
+                entity.Property(e => e.TargetId).HasMaxLength(450);
+                entity.Property(e => e.Outcome).IsRequired().HasMaxLength(30);
+                entity.Property(e => e.Summary).IsRequired().HasMaxLength(1000);
+                entity.Property(e => e.IpAddress).HasMaxLength(64);
+                entity.HasIndex(e => e.CreatedUtc)
+                    .HasDatabaseName("IX_McpAuditLog_CreatedUtc");
             });
 
             modelBuilder.Entity<StripeRefundEvents>(entity =>

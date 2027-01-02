@@ -27,8 +27,9 @@ public sealed class SchemaRegistrationTests
         var projectText = File.ReadAllText(projectPath);
         var runnerText = File.ReadAllText(runnerPath);
 
-        Assert.Contains("const string CurrentVersion = \"10.08.00\"", File.ReadAllText(layoutPath));
-        foreach (var version in new[] { "10.00.00", "10.01.00", "10.02.00", "10.03.00", "10.04.00", "10.05.00", "10.06.00", "10.07.00", "10.08.00" })
+        Assert.Equal("10.09.00", AppSchema.CurrentVersion);
+        Assert.Contains("const string CurrentVersion = AppSchema.CurrentVersion;", File.ReadAllText(layoutPath));
+        foreach (var version in new[] { "10.00.00", "10.01.00", "10.02.00", "10.03.00", "10.04.00", "10.05.00", "10.06.00", "10.07.00", "10.08.00", "10.09.00" })
         {
             Assert.True(File.Exists(Path.Combine(root, "BlazorBlogs", "SQLScripts", $"{version}.sql")));
             Assert.Contains(version, runnerText);
@@ -72,6 +73,28 @@ public sealed class SchemaRegistrationTests
         Assert.Contains("UNIQUE ([Slug], [Version])", themeSchema, StringComparison.Ordinal);
         Assert.Contains("ActiveThemePackageId", themeSchema, StringComparison.Ordinal);
         Assert.Contains("'10.08.00'", themeSchema, StringComparison.Ordinal);
+
+        var assistantScript = Assert.Single(
+            project.Descendants("None"),
+            element => element.Attribute("Update")?.Value == @"SQLScripts\10.09.00.sql");
+        Assert.Contains(
+            assistantScript.Elements("CopyToPublishDirectory"),
+            child => child.Value == "Always");
+        var assistantSchema = File.ReadAllText(Path.Combine(
+            root,
+            "BlazorBlogs",
+            "SQLScripts",
+            "10.09.00.sql"));
+        foreach (var table in new[] { "McpAccessTokens", "McpRequests", "McpUploads", "McpAuditLog" })
+        {
+            Assert.Contains($"IF OBJECT_ID(N'dbo.{table}', N'U') IS NULL", assistantSchema, StringComparison.Ordinal);
+            Assert.Contains($"CREATE TABLE [dbo].[{table}]", assistantSchema, StringComparison.Ordinal);
+        }
+        Assert.Contains("VALUES (N'McpEnabled', N'False')", assistantSchema, StringComparison.Ordinal);
+        Assert.Contains("'10.09.00'", assistantSchema, StringComparison.Ordinal);
+        // The runner passes the text through ExecuteSqlRawAsync, which reads braces as parameters
+        Assert.DoesNotContain('{', assistantSchema);
+        Assert.DoesNotContain('}', assistantSchema);
 
         Assert.DoesNotContain("UpgradeAsync", File.ReadAllText(Path.Combine(
             root, "BlazorBlogs", "Controllers", "UploadController.cs")));
