@@ -10,7 +10,8 @@ namespace BlazorBlogs.Tests;
 public sealed class UserAdministrationServiceTests
 {
     private const string Role = UserAdministrationService.AdministratorsRole;
-    private const string Password = "Test-Passw0rd!";
+    // Generated, so that secret scanners have nothing to report.
+    private static readonly string Password = NewPassword();
 
     private static readonly UserPatch NoChange = new(null, null, null, null, null);
 
@@ -255,9 +256,10 @@ public sealed class UserAdministrationServiceTests
         Assert.Contains("at least 6 characters", refused.Error);
         Assert.True(await site.PasswordWorksAsync(reader, Password));
 
-        var changed = await site.Service.SetPasswordAsync(reader, "Other-Passw0rd!");
+        var other = NewPassword();
+        var changed = await site.Service.SetPasswordAsync(reader, other);
         Assert.True(changed.Succeeded, changed.Error);
-        Assert.True(await site.PasswordWorksAsync(reader, "Other-Passw0rd!"));
+        Assert.True(await site.PasswordWorksAsync(reader, other));
         Assert.False(await site.PasswordWorksAsync(reader, Password));
     }
 
@@ -300,6 +302,9 @@ public sealed class UserAdministrationServiceTests
 
         Assert.Empty(offenders);
     }
+
+    // Meets the default rules: upper case, lower case, digit and symbol.
+    private static string NewPassword() => $"Aa1!{Guid.NewGuid():N}";
 
     private static void AssertRefused(UserChangeResult result)
     {
