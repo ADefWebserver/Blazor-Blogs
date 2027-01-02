@@ -35,6 +35,7 @@
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
+		<PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
 		<PackageReference Include="NuGet.Protocol" Version="7.9.0" />
 		<PackageReference Include="Radzen.Blazor" Version="11.2.3" />
 		<PackageReference Include="Stripe.net" Version="51.0.0" />
