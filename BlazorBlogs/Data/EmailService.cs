@@ -122,6 +122,21 @@ namespace BlazorBlogs.Data
                 SMTPPassword = GeneralSettings.SMTPPassword;
             }
 
+            // external SMTP server alternate port
+            int SmtpPort = 25;
+            int portPos = SMTPServer.IndexOf(":");
+            if (portPos > -1)
+            {
+                string strPort = SMTPServer.Substring(portPos + 1);
+                if (!int.TryParse(strPort, out SmtpPort) || SmtpPort < 1 || SmtpPort > 65535)
+                {
+                    strSendMail = $"Cannot send email - the port \"{strPort}\" in the SMTP server setting is not a number from 1 to 65535";
+                    LogError(strSendMail, null);
+                    return strSendMail;
+                }
+                SMTPServer = SMTPServer.Substring(0, portPos);
+            }
+
             MailTo = MailTo.Replace(";", ",");
             Cc = Cc.Replace(";", ",");
             Bcc = Bcc.Replace(";", ",");
@@ -194,31 +209,21 @@ namespace BlazorBlogs.Data
                 // Problem creating Mail Object
                 strSendMail = MailTo + ": " + objException.Message;
 
-                // Log Error 
-                BlazorBlogs.Data.Models.Logs objLog = new Data.Models.Logs();
-                objLog.LogDate = DateTime.Now;
-                objLog.LogAction = $"{Constants.EmailError} - Error: {strSendMail}";
-                objLog.LogUserName = MailTo;
-                objLog.LogIpaddress = "127.0.0.1";
+                // Never send a message that is only partly built
+                objMail?.Dispose();
+                objMail = null;
+
+                LogError(strSendMail, MailTo);
             }
 
             if (objMail != null)
             {
-                // external SMTP server alternate port
-                int? SmtpPort = null;
-                int portPos = SMTPServer.IndexOf(":");
-                if (portPos > -1)
-                {
-                    SmtpPort = Int32.Parse(SMTPServer.Substring(portPos + 1, SMTPServer.Length - portPos - 1));
-                    SMTPServer = SMTPServer.Substring(0, portPos);
-                }
-
                 System.Net.Mail.SmtpClient smtpClient = new System.Net.Mail.SmtpClient();
 
                 if (SMTPServer != "")
                 {
                     smtpClient.Host = SMTPServer;
-                    smtpClient.Port = (SmtpPort == null) ? (int)25 : (Convert.ToInt32(SmtpPort));
+                    smtpClient.Port = SmtpPort;
 
                     switch (SMTPAuthentication)
                     {
@@ -268,12 +273,7 @@ namespace BlazorBlogs.Data
                         }
                         catch (Exception ex)
                         {
-                            foreach (var entry in _context.ChangeTracker
-                                         .Entries<Logs>()
-                                         .Where(x => x.State == Microsoft.EntityFrameworkCore.EntityState.Added))
-                            {
-                                entry.State = Microsoft.EntityFrameworkCore.EntityState.Detached;
-                            }
+                            DetachUnsavedLogs();
 
                             _logger.LogWarning(
                                 ex,
@@ -297,15 +297,7 @@ namespace BlazorBlogs.Data
                         strSendMail = objException.Message;
                     }
 
-                    // Log Error 
-                    BlazorBlogs.Data.Models.Logs objLog = new Data.Models.Logs();
-                    objLog.LogDate = DateTime.Now;
-                    objLog.LogAction = $"{Constants.EmailError} - Error: {strSendMail}";
-                    objLog.LogUserName = null;
-                    objLog.LogIpaddress = "127.0.0.1";
-
-                    _context.Logs.Add(objLog);
-                    _context.SaveChanges();
+                    LogError(strSendMail, null);
                 }
             }
 
@@ -346,6 +338,40 @@ namespace BlazorBlogs.Data
         public static bool IsHTMLMail(string Body)
         {
             return System.Text.RegularExpressions.Regex.IsMatch(Body, "<[^>]*>");
+        }
+        #endregion
+
+        #region private void LogError(string error, string userName)
+        private void LogError(string error, string userName)
+        {
+            try
+            {
+                BlazorBlogs.Data.Models.Logs objLog = new Data.Models.Logs();
+                objLog.LogDate = DateTime.Now;
+                objLog.LogAction = $"{Constants.EmailError} - Error: {error}";
+                objLog.LogUserName = userName;
+                objLog.LogIpaddress = "127.0.0.1";
+
+                _context.Logs.Add(objLog);
+                _context.SaveChanges();
+            }
+            catch (Exception ex)
+            {
+                // The caller must still get the email error
+                DetachUnsavedLogs();
+                _logger.LogWarning(ex, "The email error could not be written to the log: {Error}", error);
+            }
+        }
+
+        private void DetachUnsavedLogs()
+        {
+            foreach (var entry in _context.ChangeTracker
+                         .Entries<Logs>()
+                         .Where(x => x.State == Microsoft.EntityFrameworkCore.EntityState.Added)
+                         .ToList())
+            {
+                entry.State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+            }
         }
         #endregion
 
