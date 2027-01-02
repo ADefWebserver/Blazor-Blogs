@@ -1,0 +1,260 @@
+using Microsoft.AspNetCore.Identity;
+
+namespace BlazorBlogs.Data;
+
+/// <summary>Values to change on a user. Null leaves a value as it is.</summary>
+public sealed record UserPatch(
+    string Email,
+    string DisplayName,
+    bool? EmailConfirmed,
+    bool? NewsletterSubscriber,
+    bool? IsAdministrator);
+
+/// <summary>
+/// The outcome of a change. <see cref="Applied"/> names the steps that are already saved
+/// ("account", "subscription", "role"), because they are separate saves.
+/// </summary>
+public sealed record UserChangeResult(
+    bool Succeeded,
+    string UserId,
+    string Error,
+    IReadOnlyList<string> Applied);
+
+public sealed record UserSummary(
+    string UserId,
+    string UserName,
+    string Email,
+    string DisplayName,
+    bool IsAdministrator,
+    bool EmailConfirmed,
+    bool NewsletterSubscriber);
+
+public sealed record UserDetails(
+    UserSummary User,
+    bool HasPassword,
+    bool IsLockedOut,
+    bool IsLastAdministrator);
+
+/// <summary>
+/// Creates, changes and deletes accounts for the Users page, and deletes the own account.
+/// It refuses every change that would leave the site without an administrator who can sign
+/// in: when no administrator exists, the installation wizard lets any visitor create one.
+/// </summary>
+/// <remarks>
+/// Every operation uses its own scope. A Blazor circuit keeps one UserManager for as long
+/// as the page is open, and that UserManager returns users and roles it loaded earlier,
+/// so a check on it could miss what another administrator has changed since.
+/// </remarks>
+public sealed class UserAdministrationService(IServiceScopeFactory scopes)
+{
+    public const string AdministratorsRole = "Administrators";
+
+    public const string LastAdministratorError =
+        "This account is the last administrator. First give the Administrators role to " +
+        "another user with a confirmed email address.";
+
+    public const string UserNotFoundError = "This user no longer exists.";
+
+    // The check and the change must happen together. Otherwise two administrators could
+    // remove each other at the same moment.
+    private static readonly SemaphoreSlim ChangeLock = new(1, 1);
+
+    public async Task<UserDetails> GetAsync(string userId)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+
+        var user = await users.FindByIdAsync(userId);
+        if (user is null)
+            return null;
+
+        return new UserDetails(
+            new UserSummary(
+                user.Id,
+                user.UserName,
+                user.Email,
+                user.DisplayName,
+                await users.IsInRoleAsync(user, AdministratorsRole),
+                user.EmailConfirmed,
+                user.NewsletterSubscriber),
+            await users.HasPasswordAsync(user),
+            await users.IsLockedOutAsync(user),
+            await IsLastAdministratorAsync(users, user.Id));
+    }
+
+    /// <param name="password">Null creates an account without a password.</param>
+    public async Task<UserChangeResult> CreateAsync(
+        string userName,
+        UserPatch values,
+        string password)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+        var applied = new List<string>();
+
+        var user = new ApplicationUser
+        {
+            UserName = userName,
+            Email = values.Email,
+            DisplayName = values.DisplayName,
+            EmailConfirmed = values.EmailConfirmed ?? false,
+            NewsletterSubscriber = values.NewsletterSubscriber ?? false
+        };
+
+        var created = password is null
+            ? await users.CreateAsync(user)
+            : await users.CreateAsync(user, password);
+        if (!created.Succeeded)
+            return Failed(null, created, applied);
+        applied.Add("account");
+
+        // The choice is saved with the account, so log it before a later step can fail.
+        if (user.NewsletterSubscriber)
+        {
+            await LogSubscriptionAsync(scope, user);
+            applied.Add("subscription");
+        }
+
+        if (values.IsAdministrator == true)
+        {
+            var added = await users.AddToRoleAsync(user, AdministratorsRole);
+            if (!added.Succeeded)
+                return Failed(user.Id, added, applied);
+            applied.Add("role");
+        }
+
+        return new UserChangeResult(true, user.Id, null, applied);
+    }
+
+    public async Task<UserChangeResult> UpdateAsync(
+        string userId,
+        UserPatch patch,
+        CancellationToken cancellationToken = default)
+    {
+        await ChangeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var users = GetUserManager(scope);
+            var applied = new List<string>();
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null)
+                return Refused(userId, UserNotFoundError);
+
+            var isAdministrator = await users.IsInRoleAsync(user, AdministratorsRole);
+            var losesRole = isAdministrator && patch.IsAdministrator == false;
+            // An account without a confirmed address cannot sign in.
+            var losesSignIn = isAdministrator && user.EmailConfirmed && patch.EmailConfirmed == false;
+            if ((losesRole || losesSignIn) && await IsLastAdministratorAsync(users, user.Id))
+                return Refused(userId, LastAdministratorError);
+
+            var subscriptionChanged = patch.NewsletterSubscriber is bool subscribed
+                && subscribed != user.NewsletterSubscriber;
+
+            user.Email = patch.Email ?? user.Email;
+            user.DisplayName = patch.DisplayName ?? user.DisplayName;
+            user.EmailConfirmed = patch.EmailConfirmed ?? user.EmailConfirmed;
+            user.NewsletterSubscriber = patch.NewsletterSubscriber ?? user.NewsletterSubscriber;
+
+            var updated = await users.UpdateAsync(user);
+            if (!updated.Succeeded)
+                return Failed(userId, updated, applied);
+            applied.Add("account");
+
+            // The choice is saved with the account, so log it before a later step can fail.
+            if (subscriptionChanged)
+            {
+                await LogSubscriptionAsync(scope, user);
+                applied.Add("subscription");
+            }
+
+            if (patch.IsAdministrator is bool administrator && administrator != isAdministrator)
+            {
+                var roleChanged = administrator
+                    ? await users.AddToRoleAsync(user, AdministratorsRole)
+                    : await users.RemoveFromRoleAsync(user, AdministratorsRole);
+                if (!roleChanged.Succeeded)
+                    return Failed(userId, roleChanged, applied);
+                applied.Add("role");
+            }
+
+            return new UserChangeResult(true, userId, null, applied);
+        }
+        finally
+        {
+            ChangeLock.Release();
+        }
+    }
+
+    public async Task<UserChangeResult> SetPasswordAsync(string userId, string password)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+
+        var user = await users.FindByIdAsync(userId);
+        if (user is null)
+            return Refused(userId, UserNotFoundError);
+
+        var token = await users.GeneratePasswordResetTokenAsync(user);
+        var reset = await users.ResetPasswordAsync(user, token, password);
+        return reset.Succeeded
+            ? new UserChangeResult(true, userId, null, ["account"])
+            : Failed(userId, reset, []);
+    }
+
+    public async Task<UserChangeResult> DeleteAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await ChangeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var users = GetUserManager(scope);
+
+            var user = await users.FindByIdAsync(userId);
+            if (user is null)
+                return Refused(userId, UserNotFoundError);
+
+            if (await IsLastAdministratorAsync(users, user.Id))
+                return Refused(userId, LastAdministratorError);
+
+            var deleted = await users.DeleteAsync(user);
+            return deleted.Succeeded
+                ? new UserChangeResult(true, userId, null, ["account"])
+                : Failed(userId, deleted, []);
+        }
+        finally
+        {
+            ChangeLock.Release();
+        }
+    }
+
+    // True when the user is an administrator and no other administrator can sign in.
+    private static async Task<bool> IsLastAdministratorAsync(
+        UserManager<ApplicationUser> users,
+        string userId)
+    {
+        var administrators = await users.GetUsersInRoleAsync(AdministratorsRole);
+        return administrators.Any(x => x.Id == userId)
+            && !administrators.Any(x => x.Id != userId && x.EmailConfirmed);
+    }
+
+    private static Task LogSubscriptionAsync(AsyncServiceScope scope, ApplicationUser user) =>
+        scope.ServiceProvider
+            .GetRequiredService<NewsletterSubscriptionService>()
+            .LogSourceAsync(user.Id, "Admin", user.NewsletterSubscriber);
+
+    private static UserManager<ApplicationUser> GetUserManager(AsyncServiceScope scope) =>
+        scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
+    private static UserChangeResult Refused(string userId, string error) =>
+        new(false, userId, error, []);
+
+    private static UserChangeResult Failed(
+        string userId,
+        IdentityResult result,
+        IReadOnlyList<string> applied) =>
+        new(false, userId, string.Join(" ", result.Errors.Select(x => x.Description)), applied);
+}

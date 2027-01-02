@@ -96,6 +96,7 @@ namespace BlazorBlogs
             builder.Services.AddSingleton<IGoogleSiteSearchService, GoogleSiteSearchService>();
             builder.Services.AddScoped<ISocialPreviewBuilder, SocialPreviewBuilder>();
             builder.Services.AddScoped<NewsletterSubscriptionService>();
+            builder.Services.AddScoped<UserAdministrationService>();
             builder.Services.AddScoped<CampaignSender>();
             builder.Services.AddSingleton<CampaignSendRegistry>();
             builder.Services.AddScoped<GeneralSettingsState>();

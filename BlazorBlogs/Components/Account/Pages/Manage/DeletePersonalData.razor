@@ -6,6 +6,7 @@
 
 @inject UserManager<ApplicationUser> UserManager
 @inject SignInManager<ApplicationUser> SignInManager
+@inject UserAdministrationService UserAdministration
 @inject IdentityUserAccessor UserAccessor
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<DeletePersonalData> Logger
@@ -64,10 +65,11 @@
             return;
         }
 
-        var result = await UserManager.DeleteAsync(user);
+        var result = await UserAdministration.DeleteAsync(user.Id);
         if (!result.Succeeded)
         {
-            throw new InvalidOperationException("Unexpected error occurred deleting user.");
+            message = $"Error: {result.Error}";
+            return;
         }
 
         await SignInManager.SignOutAsync();
