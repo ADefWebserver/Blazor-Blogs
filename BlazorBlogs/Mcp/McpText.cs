@@ -68,6 +68,9 @@ public static class McpText
             : DateTime.SpecifyKind(TimeZoneInfo.ConvertTime(moment, time.LocalTimeZone).DateTime, DateTimeKind.Unspecified);
     }
 
+    /// <summary>An amount of money, for example "1234.50".</summary>
+    public static string ShowAmount(decimal amount) => amount.ToString("0.00", CultureInfo.InvariantCulture);
+
     /// <summary>"jane@example.com" becomes "j***@e***.com".</summary>
     public static string HideAddress(string address)
     {

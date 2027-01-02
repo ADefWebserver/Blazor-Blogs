@@ -73,10 +73,12 @@
     {
         try
         {
-            if (await ScopedServices.GetRequiredService<PaidDownloadService>().ResendPurchaseAsync(id, NavigationManager.BaseUri))
-                ToastService.ShowSuccess("Download link sent.");
+            var result = await ScopedServices.GetRequiredService<PaidDownloadService>()
+                .ResendPurchaseAsync(id, NavigationManager.BaseUri);
+            if (result.Failed > 0 || result.Sent == 0)
+                ToastService.ShowError(result.Describe());
             else
-                ToastService.ShowError("The purchase is not available for resend.");
+                ToastService.ShowSuccess(result.Describe());
         }
         catch (Exception ex)
         {

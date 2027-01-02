@@ -172,6 +172,7 @@ else
     private ApplicationUser CurrentApplicationUser;
     private ClaimsPrincipal CurrentUser;
     private FilesDTO SelectedFile = new();
+    private DownloadDetails SelectedDownload;
     private int CurrentPage = 1;
     private StripeSettings StripeSettings = new();
     private FilesPaged colFiles = new() { Files = [], FilesCount = 0 };
@@ -231,26 +232,48 @@ else
     }
 
     private void CloseUploadPopup() => FileUploadPopup = false;
-    private void EditFile(FilesDTO file)
+    private async Task EditFile(FilesDTO file)
     {
-        SelectedFile = file;
-        FileEditPopup = true;
+        try
+        {
+            // The list may be older than the download
+            SelectedDownload = await ScopedServices.GetRequiredService<DownloadAdministrationService>()
+                .GetAsync(int.Parse(file.FileId), default);
+            SelectedFile = new FilesDTO
+            {
+                FileId = file.FileId,
+                FilePath = file.FilePath,
+                FileName = SelectedDownload.Title,
+                Price = SelectedDownload.Price,
+                Description = SelectedDownload.Description
+            };
+            ErrorMessage = "";
+            FileEditPopup = true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.GetBaseException().Message;
+        }
     }
 
     private async Task SaveFile()
     {
         try
         {
-            if ((SelectedFile.Description?.Length ?? 0) > 4000)
-                throw new InvalidOperationException("Description cannot exceed 4000 characters.");
-
-            await ScopedServices.GetRequiredService<BlogsService>().UpdateFilesAsync(SelectedFile);
+            await ScopedServices.GetRequiredService<DownloadAdministrationService>().UpdateAsync(
+                SelectedDownload.FileId,
+                SelectedDownload.Version,
+                new DownloadPatch(SelectedFile.FileName ?? "", SelectedFile.Price, SelectedFile.Description ?? ""),
+                _ => Task.CompletedTask,
+                default);
             await GetFiles();
+            ErrorMessage = "";
             FileEditPopup = false;
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.GetBaseException().Message;
+            ToastService.ShowError(ErrorMessage);
         }
     }
 
@@ -262,16 +285,8 @@ else
     {
         try
         {
-            var id = int.Parse(SelectedFile.FileId);
-            var paid = ScopedServices.GetRequiredService<PaidDownloadService>();
-            if (!await paid.CanDeleteFileAsync(id))
-            {
-                ErrorMessage = "This file has purchases and cannot be deleted.";
-                return;
-            }
-            if (!await ScopedServices.GetRequiredService<BlogsService>().DeleteFilesAsync(SelectedFile))
-                throw new InvalidOperationException("The download no longer exists.");
-            ScopedServices.GetRequiredService<DownloadStorageService>().Delete(SelectedFile.FilePath);
+            await ScopedServices.GetRequiredService<DownloadAdministrationService>()
+                .DeleteAsync(SelectedDownload.FileId, default);
             await LogAction($"{CurrentUser.Identity?.Name} deleted file {SelectedFile.FilePath}");
             await GetFiles();
             ConfirmDeletePopup = false;

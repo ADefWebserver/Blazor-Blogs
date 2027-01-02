@@ -6,6 +6,7 @@
 @using System.Drawing;
 @inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment HostEnvironment
 @inject UserContentPaths UserContentPaths
+@inject BlazorBlogs.Data.MediaLibraryService Media
 <PageTitle>File Manager</PageTitle>
 @if (UserIsAnAdmin)
 {
@@ -16,6 +17,10 @@
             <p>Upload and organize images used by posts and the site header.</p>
         </div>
     </div>
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <div class="alert alert-danger" role="alert">@ErrorMessage</div>
+    }
     <div class="row bb-card bb-file-toolbar">
         <RadzenUpload ChooseText="Upload Files" Multiple="true"
                   Accept="image/*"
@@ -130,6 +135,7 @@
     private string CurrentDirectory = "";
     private string CurrentRoot = "";
     private string NewFolderName = "";
+    private string ErrorMessage = "";
     private FileObject SelectedFile = new FileObject();
     private List<string> Directories = new List<string>();
     private List<FileObject> Files = new List<FileObject>();
@@ -216,8 +222,7 @@
 
         // Only get the folders not the files
         args.Children.Data =
-            Directory.EnumerateFileSystemEntries(CurrentDirectory)
-            .Where(x => !x.Contains("."));
+            ListCurrentDirectory(folders: true);
 
         args.Children.Text = GetTextForNode;
         args.Children.HasChildren =
@@ -225,12 +230,35 @@
         args.Children.Template = FileOrFolderTemplate;
     }
 
+    private List<string> ListCurrentDirectory(bool folders)
+    {
+        var entries = new List<string>();
+        Try(() => entries = Media.List(UserContentPaths.ToRelativeUrl(CurrentDirectory)).Items
+            .Where(x => x.IsFolder == folders)
+            .Select(x => UserContentPaths.ResolvePublicPath(x.Path))
+            .ToList());
+        return entries;
+    }
+
+    private bool Try(Action action)
+    {
+        try
+        {
+            action();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.GetBaseException().Message;
+            return false;
+        }
+    }
+
     private void LoadFiles()
     {
         Files = new List<FileObject>();
         var FileNames =
-            Directory.EnumerateFileSystemEntries(CurrentDirectory)
-            .Where(x => x.Contains("."));
+            ListCurrentDirectory(folders: false);
 
         foreach (var item in FileNames)
         {
@@ -323,14 +351,9 @@
 
     private void DeleteSelectedFile()
     {
-        string path = UserContentPaths.ResolvePublicPath(SelectedFile.FilePath);
-
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-
-            LoadFiles();
-        }
+        ErrorMessage = "";
+        Try(() => Media.Delete(SelectedFile.FilePath));
+        LoadFiles();
     }
 
     // Folders
@@ -347,13 +370,9 @@
 
     private void AddFolderName()
     {
-        string path = Path.Combine(CurrentDirectory, NewFolderName);
-
-        if (!Directory.Exists(path))
-        {
-            Directory.CreateDirectory(path);
+        ErrorMessage = "";
+        if (Try(() => Media.CreateFolder(UserContentPaths.ToRelativeUrl(CurrentDirectory), NewFolderName)))
             LoadFiles();
-        }
 
         NewFolderName = "";
         ShowFolderPopup = false;
@@ -374,14 +393,11 @@
 
                 if (path.ToLower() != CurrentRoot.ToLower())
                 {
-                    if (Directory.Exists(path))
-                    {
-                        Directory.Delete(path, true);
-
+                    ErrorMessage = "";
+                    if (Try(() => Media.Delete(UserContentPaths.ToRelativeUrl(path))))
                         CurrentDirectory = UserContentPaths.UploadsPath;
 
-                        LoadFiles();
-                    }
+                    LoadFiles();
                 }
             }
         }

@@ -14,7 +14,10 @@ public sealed class McpToolCatalogTests
         "list_posts", "get_post",
         "list_categories",
         "list_newsletters", "get_newsletter",
-        "list_campaigns", "get_campaign"
+        "list_campaigns", "get_campaign",
+        "list_media", "get_upload",
+        "list_downloads", "get_download",
+        "list_purchases", "get_purchase"
     ];
 
     private static readonly string[] OtherTools =
@@ -23,7 +26,10 @@ public sealed class McpToolCatalogTests
         "create_post", "update_post", "request_delete_post",
         "create_category", "update_category", "request_delete_category",
         "create_newsletter", "update_newsletter", "request_delete_newsletter",
-        "create_campaign", "request_campaign_test", "request_campaign_send", "send_campaign_batch"
+        "create_campaign", "request_campaign_test", "request_campaign_send", "send_campaign_batch",
+        "create_media_folder", "request_delete_media", "create_upload_link",
+        "update_download", "request_delete_download",
+        "request_resend_purchase"
     ];
 
     [Fact]

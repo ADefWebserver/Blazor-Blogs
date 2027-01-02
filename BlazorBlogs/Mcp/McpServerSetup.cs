@@ -25,7 +25,11 @@ public static class McpServerSetup
         typeof(PostTools),
         typeof(CategoryTools),
         typeof(NewsletterTools),
-        typeof(CampaignTools)
+        typeof(CampaignTools),
+        typeof(MediaTools),
+        typeof(DownloadTools),
+        typeof(PurchaseTools),
+        typeof(UploadTools)
     ];
 
     private const long MaxRequestBytes = 2 * 1024 * 1024;
@@ -55,16 +59,23 @@ public static class McpServerSetup
         services.AddSingleton<RecordLocks>();
         services.AddScoped<McpAuditDetails>();
         services.AddScoped<McpToolFilter>();
+        services.AddScoped<McpPeople>();
         services.AddScoped<McpRequestService>();
+        services.AddScoped<McpUploadService>();
         services.AddScoped<McpRequestSender>();
         services.AddRequestAction<DeletePostAction>("delete_post");
         services.AddRequestAction<DeleteCategoryAction>("delete_category");
         services.AddRequestAction<DeleteNewsletterAction>("delete_newsletter");
         services.AddRequestAction<CampaignTestAction>("campaign_test");
         services.AddRequestAction<CampaignSendAction>(McpRequestService.CampaignSend);
+        services.AddRequestAction<DeleteMediaAction>("delete_media");
+        services.AddRequestAction<DeleteDownloadAction>("delete_download");
+        services.AddRequestAction<ResendPurchaseAction>("resend_purchase");
         services.AddSingleton<HtmlContentGuard>();
         services.AddScoped<ContentAdministrationService>();
         services.AddScoped<CampaignDispatchService>();
+        services.AddScoped<MediaLibraryService>();
+        services.AddScoped<DownloadAdministrationService>();
 
         // Not a default scheme: pages and controllers ignore the token, and /mcp ignores the cookie
         authenticationBuilder.AddScheme<AuthenticationSchemeOptions, McpTokenHandler>(McpTokenHandler.SchemeName, null);

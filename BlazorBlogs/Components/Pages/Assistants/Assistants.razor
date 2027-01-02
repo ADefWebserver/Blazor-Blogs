@@ -107,6 +107,38 @@
     }
 </section>
 
+<section class="settings-card" aria-labelledby="uploads-heading">
+    <h2 id="uploads-heading">Uploads</h2>
+    <p>Links that assistants created for you. Open one to choose the file.</p>
+    @if (Uploads.Items.Count == 0)
+    {
+        <p>There are no uploads.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Time (UTC)</th><th>Upload</th><th>Asked by</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var upload in Uploads.Items)
+                    {
+                        <tr>
+                            <td>@Show(upload.CreatedUtc)</td>
+                            <td><a href="@($"assistants/uploads/{upload.UploadId}")">@AssistantUpload.Describe(upload)</a></td>
+                            <td>@upload.RequestedBy</td>
+                            <td>@(upload.Interrupted ? "Interrupted" : upload.Status)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <nav class="pager" aria-label="Upload pages">
+            <button class="btn btn-secondary" disabled="@(Uploads.Page == 1)" @onclick="() => RunAsync(() => LoadUploadsAsync(Uploads.Page - 1))">← Newer</button>
+            <button class="btn btn-secondary" disabled="@(Uploads.Page * Uploads.PageSize >= Uploads.Total)" @onclick="() => RunAsync(() => LoadUploadsAsync(Uploads.Page + 1))">Older →</button>
+        </nav>
+    }
+</section>
+
 <section class="settings-card" aria-labelledby="new-token-heading">
     <div class="bb-section-heading">
         <div>
@@ -280,6 +312,7 @@
     private IReadOnlyList<McpTokenInfo> Tokens = [];
     private PagedResult<McpRequestInfo> Requests = new([], 1, McpRequestService.PageSize, 0);
     private int Waiting;
+    private PagedResult<McpUploadInfo> Uploads = new([], 1, McpUploadService.PageSize, 0);
     private PagedResult<McpAuditEntry> Activity = new([], 1, McpAuditService.PageSize, 0);
 
     private string Name = "";
@@ -307,8 +340,12 @@
             Enabled = bool.TryParse(await x.GetSettingAsync(McpServerSetup.EnabledSetting), out var on) && on);
         await WithAsync<McpTokenService>(async x => Tokens = await x.ListAsync());
         await LoadRequestsAsync(1);
+        await LoadUploadsAsync(1);
         await LoadActivityAsync(1);
     }
+
+    private Task LoadUploadsAsync(int page) => WithAsync<McpUploadService>(async x =>
+        Uploads = await x.ListAsync(page, default));
 
     private Task LoadRequestsAsync(int page) => WithAsync<McpRequestService>(async x =>
     {

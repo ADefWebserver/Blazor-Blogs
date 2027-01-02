@@ -44,7 +44,7 @@ public sealed record CampaignApproval(Guid RequestId, CampaignProgress Progress)
 public sealed class McpRequestService(
     IServiceScopeFactory scopes,
     McpAuditService audit,
-    UserAdministrationService users,
+    McpPeople people,
     RecordLocks locks,
     TimeProvider time,
     IOptionsMonitor<McpOptions> options,
@@ -210,14 +210,14 @@ public sealed class McpRequestService(
     /// <returns>The request with its new status. Unchanged if somebody else was faster.</returns>
     public async Task<McpRequestInfo> ApproveAsync(Guid requestId, string approverUserId, string baseUrl, CancellationToken ct)
     {
-        var approver = await GetApproverAsync(approverUserId, ct);
+        var approver = await people.GetApproverAsync(approverUserId, ct);
         await using var scope = scopes.CreateAsyncScope();
         var context = GetContext(scope);
         var row = await FindAsync(context, requestId, ct);
         if (GetStatus(row) != McpStatus.Waiting)
             return ToInfo(row, true);
 
-        if (await FindAskerProblemAsync(context, row, ct) is string problem)
+        if (await people.FindAskerProblemAsync(row.TokenId, row.RequestedByUserId, ct) is string problem)
         {
             row.Status = McpStatus.Cancelled;
             row.FinishedUtc = Now;
@@ -273,7 +273,7 @@ public sealed class McpRequestService(
 
     public async Task<McpRequestInfo> RejectAsync(Guid requestId, string approverUserId, CancellationToken ct)
     {
-        var approver = await GetApproverAsync(approverUserId, ct);
+        var approver = await people.GetApproverAsync(approverUserId, ct);
         await using var scope = scopes.CreateAsyncScope();
         var context = GetContext(scope);
         var row = await FindAsync(context, requestId, ct);
@@ -306,7 +306,7 @@ public sealed class McpRequestService(
         if (row is null)
             return null;
 
-        if (await FindAskerProblemAsync(context, row, ct) is string problem)
+        if (await people.FindAskerProblemAsync(row.TokenId, row.RequestedByUserId, ct) is string problem)
         {
             row.Status = McpStatus.Cancelled;
             row.FinishedUtc = now;
@@ -388,26 +388,6 @@ public sealed class McpRequestService(
         }
 
         return McpAuditService.Ok;
-    }
-
-    private async Task<string> GetApproverAsync(string userId, CancellationToken ct)
-    {
-        // The cookie still says "administrator" for a while after the role is taken away
-        if (!await users.IsActiveAdministratorAsync(userId, ct))
-            throw new McpToolException(McpErrors.Forbidden, "You are no longer an administrator.");
-        return (await users.GetAsync(userId)).User.UserName;
-    }
-
-    /// <summary>Why the change must not run any more. Null if the person who asked may still ask.</summary>
-    private async Task<string> FindAskerProblemAsync(BlazorBlogsContext context, McpRequest row, CancellationToken ct)
-    {
-        // A token that has only expired is fine: the approver decides
-        var token = await context.McpAccessTokens.AsNoTracking().SingleOrDefaultAsync(x => x.TokenId == row.TokenId, ct);
-        if (token is null || token.RevokedUtc is not null)
-            return "The access token was revoked.";
-        return await users.IsActiveAdministratorAsync(row.RequestedByUserId, ct)
-            ? null
-            : "The person who asked is no longer an administrator.";
     }
 
     private static async Task<McpRequest> FindAsync(BlazorBlogsContext context, Guid requestId, CancellationToken ct) =>
