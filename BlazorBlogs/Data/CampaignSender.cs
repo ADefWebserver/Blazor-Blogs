@@ -9,8 +9,11 @@ public sealed class CampaignSender(
     NewsletterSubscriptionService subscriptions,
     BlogsService blogsService,
     UserContentPaths paths,
-    IWebHostEnvironment environment)
+    IWebHostEnvironment environment,
+    TimeProvider time)
 {
+    /// <param name="stopRequested">Asked before each recipient. Unlike the token, it never
+    /// interrupts an email that is on its way, so that email is always recorded.</param>
     public async Task<CampaignSendSummary> SendAsync(
         NewslettersCampain campaign,
         IReadOnlyList<NewsletterRecipient> recipients,
@@ -19,7 +22,8 @@ public sealed class CampaignSender(
         string senderEmail,
         string baseUrl,
         Func<int, int, Task> progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<bool> stopRequested = null)
     {
         var failures = new List<CampaignRecipientFailure>();
         var sent = 0;
@@ -28,7 +32,7 @@ public sealed class CampaignSender(
 
         for (var index = 0; index < recipients.Count; index++)
         {
-            if (cancellationToken.IsCancellationRequested)
+            if (cancellationToken.IsCancellationRequested || stopRequested?.Invoke() == true)
             {
                 cancelled = true;
                 break;
@@ -63,7 +67,7 @@ public sealed class CampaignSender(
             {
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                    await Task.Delay(TimeSpan.FromSeconds(1), time, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {

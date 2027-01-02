@@ -12,14 +12,18 @@ public sealed class McpToolCatalogTests
     [
         "get_site_status", "list_requests", "get_request",
         "list_posts", "get_post",
-        "list_categories"
+        "list_categories",
+        "list_newsletters", "get_newsletter",
+        "list_campaigns", "get_campaign"
     ];
 
     private static readonly string[] OtherTools =
     [
         "cancel_request",
         "create_post", "update_post", "request_delete_post",
-        "create_category", "update_category", "request_delete_category"
+        "create_category", "update_category", "request_delete_category",
+        "create_newsletter", "update_newsletter", "request_delete_newsletter",
+        "create_campaign", "request_campaign_test", "request_campaign_send", "send_campaign_batch"
     ];
 
     [Fact]

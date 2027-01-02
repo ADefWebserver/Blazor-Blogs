@@ -213,7 +213,21 @@ internal sealed class TestClock : TimeProvider
 {
     private TimeSpan _offset;
 
+    /// <summary>Lets each wait end at once, and moves the clock forward by its length.</summary>
+    public bool SkipWaiting { get; set; }
+
     public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + _offset;
+
+    public override long GetTimestamp() =>
+        base.GetTimestamp() + (long)(_offset.TotalSeconds * TimestampFrequency);
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        if (!SkipWaiting || dueTime <= TimeSpan.Zero || period != Timeout.InfiniteTimeSpan)
+            return base.CreateTimer(callback, state, dueTime, period);
+        Advance(dueTime);
+        return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+    }
 
     public void Advance(TimeSpan by) => _offset += by;
 }

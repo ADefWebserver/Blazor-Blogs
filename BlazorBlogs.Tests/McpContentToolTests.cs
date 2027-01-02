@@ -53,6 +53,58 @@ public sealed class McpContentToolTests
     }
 
     [Fact]
+    public async Task ANewsletter_CanBeCreatedReadChangedAndListed()
+    {
+        await using var host = await McpTestHost.StartAsync();
+        await using var assistant = await host.ConnectAsync();
+
+        var created = await assistant.GetAsync("create_newsletter", new
+        {
+            title = "May news",
+            contentHtml = "<p>It opens in May.</p>",
+            date = "2026-05-04T09:30:00"
+        });
+        var id = created.GetProperty("newsletterId").GetInt32();
+        var version = created.GetProperty("version").GetString();
+        var changed = await assistant.GetAsync("update_newsletter", new
+        {
+            newsletterId = id,
+            version,
+            contentEdits = new[] { new { oldText = "May", newText = "June" } }
+        });
+        var stale = await assistant.CallAsync("update_newsletter", new { newsletterId = id, version, title = "x" });
+        var nothing = await assistant.CallAsync(
+            "update_newsletter", new { newsletterId = id, version = changed.GetProperty("version").GetString() });
+        var read = await assistant.GetAsync("get_newsletter", new { newsletterId = id });
+        var list = await assistant.GetAsync("list_newsletters");
+        var audit = await host.DbAsync(x => x.McpAuditLog.SingleAsync(y => y.Tool == "update_newsletter" && y.Outcome == "Ok"));
+
+        Assert.Equal("stale", stale.Code);
+        Assert.Equal("validation_failed", nothing.Code);
+        Assert.Equal("May news", read.GetProperty("title").GetString());
+        Assert.Equal("<p>It opens in June.</p>", read.GetProperty("contentHtml").GetString());
+        Assert.Equal("2026-05-04T09:30:00", read.GetProperty("date").GetString());
+        Assert.Equal(changed.GetProperty("version").GetString(), read.GetProperty("version").GetString());
+        Assert.False(Assert.Single(list.GetProperty("newsletters").EnumerateArray()).TryGetProperty("contentHtml", out _));
+        Assert.Contains("opens in May", audit.BeforeJson);
+    }
+
+    [Theory]
+    [InlineData("News\nBcc: other@example.com", "<p>x</p>")]
+    [InlineData(" ", "<p>x</p>")]
+    [InlineData("News", Script)]
+    public async Task ABadNewsletter_IsNotStored(string title, string contentHtml)
+    {
+        await using var host = await McpTestHost.StartAsync();
+        await using var assistant = await host.ConnectAsync();
+
+        var reply = await assistant.CallAsync("create_newsletter", new { title, contentHtml });
+
+        Assert.True(reply.IsError);
+        Assert.Equal(0, await host.DbAsync(x => x.Newsletters.CountAsync()));
+    }
+
+    [Fact]
     public async Task APostWithoutOptionalValues_GetsTheTimeOfTheServerAndNoSummary()
     {
         await using var host = await McpTestHost.StartAsync();

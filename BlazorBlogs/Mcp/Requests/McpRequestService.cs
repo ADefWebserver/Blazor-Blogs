@@ -29,6 +29,14 @@ public sealed record McpRequestInfo(
     string Error,
     bool Interrupted);
 
+/// <summary>What an approved campaign has done so far.</summary>
+/// <param name="ContentHash">The approved text.</param>
+/// <param name="LastLogId">Later errors belong to this approval.</param>
+/// <param name="EmptyMailErrorBatches">How many batches in a row sent nothing, because the mail server does not work.</param>
+public sealed record CampaignProgress(string ContentHash, int LastLogId, int Sent, int Failed, int EmptyMailErrorBatches);
+
+public sealed record CampaignApproval(Guid RequestId, CampaignProgress Progress);
+
 /// <summary>
 /// Requests of assistants: create, decide and run. Every method uses its own scope, and an
 /// action runs in another one, so that a failed action cannot block saving its outcome.
@@ -277,6 +285,79 @@ public sealed class McpRequestService(
         row.DecidedUtc = row.FinishedUtc = Now;
         await TrySaveAsync(context, ct);
         return await GetAsync(requestId, null, ct);
+    }
+
+    /// <summary>The approval to send a campaign.</summary>
+    /// <returns>Null if the user has none that is still valid.</returns>
+    public async Task<CampaignApproval> GetCampaignApprovalAsync(int campaignId, string userId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var context = GetContext(scope);
+        var now = Now;
+        var target = campaignId.ToString();
+        var row = await context.McpRequests
+            .Where(x => x.Action == CampaignSend
+                && x.TargetId == target
+                && x.RequestedByUserId == userId
+                && x.Status == McpStatus.Approved
+                && x.ExpiresUtc > now)
+            .OrderByDescending(x => x.CreatedUtc)
+            .FirstOrDefaultAsync(ct);
+        if (row is null)
+            return null;
+
+        if (await FindAskerProblemAsync(context, row, ct) is string problem)
+        {
+            row.Status = McpStatus.Cancelled;
+            row.FinishedUtc = now;
+            row.Error = problem;
+            await TrySaveAsync(context, ct);
+            return null;
+        }
+
+        return new CampaignApproval(row.RequestId, McpJson.Deserialize<CampaignProgress>(row.ProgressJson));
+    }
+
+    /// <summary>Adds a batch to an approved campaign, and ends the request if nothing is left to do.</summary>
+    public async Task SaveCampaignProgressAsync(Guid requestId, CampaignBatchResult batch, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var context = GetContext(scope);
+        var row = await FindAsync(context, requestId, ct);
+        // Cancelled while the batch ran
+        if (row.Status != McpStatus.Approved)
+            return;
+
+        var old = McpJson.Deserialize<CampaignProgress>(row.ProgressJson);
+        var progress = old with
+        {
+            Sent = old.Sent + batch.Sent,
+            Failed = old.Failed + batch.Failed,
+            EmptyMailErrorBatches = batch is { StoppedBecause: CampaignDispatchService.MailErrors, Sent: 0 }
+                ? old.EmptyMailErrorBatches + 1
+                : 0
+        };
+        row.ProgressJson = McpJson.Serialize(progress);
+
+        if (batch.Finished && (progress.Sent > 0 || progress.Failed == 0))
+        {
+            row.Status = McpStatus.Done;
+        }
+        else if (batch.Finished || progress.EmptyMailErrorBatches >= 2)
+        {
+            row.Status = McpStatus.Failed;
+            row.Error = progress.Sent == 0
+                ? "No email could be sent. Check the email settings, then ask again. Nobody is left out."
+                : "The mail server stopped working. Check the email settings, then ask again. Nobody gets the email twice.";
+        }
+
+        if (row.Status != McpStatus.Approved)
+        {
+            row.FinishedUtc = Now;
+            row.ResultJson = McpJson.Serialize(new { sent = progress.Sent, failed = progress.Failed });
+        }
+
+        await TrySaveAsync(context, ct);
     }
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;

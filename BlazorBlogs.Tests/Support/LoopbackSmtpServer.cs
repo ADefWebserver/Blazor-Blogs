@@ -6,14 +6,15 @@ using System.Text;
 namespace BlazorBlogs.Tests.Support;
 
 /// <summary>
-/// A tiny mail server on this computer. It accepts every message and keeps its raw text,
-/// so a test can see what really left the application.
+/// A tiny mail server on this computer. It keeps the raw text of every message, so a test
+/// can see what really left the application. It accepts all addresses unless a test refuses some.
 /// </summary>
 internal sealed class LoopbackSmtpServer : IAsyncDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentQueue<string> _messages = new();
+    private readonly ConcurrentQueue<string> _recipients = new();
     private readonly Task _loop;
 
     public LoopbackSmtpServer()
@@ -26,6 +27,15 @@ internal sealed class LoopbackSmtpServer : IAsyncDisposable
     public string Address => _listener.LocalEndpoint.ToString()!;
 
     public IReadOnlyList<string> Messages => [.. _messages];
+
+    /// <summary>The address of each accepted message, in order.</summary>
+    public IReadOnlyList<string> Recipients => [.. _recipients];
+
+    /// <summary>Says which addresses get the answer "no such mailbox".</summary>
+    public Func<string, bool> Refuses { get; set; } = _ => false;
+
+    /// <summary>Runs after each accepted message.</summary>
+    public Action<string> Accepted { get; set; } = _ => { };
 
     private async Task AcceptAsync()
     {
@@ -56,15 +66,27 @@ internal sealed class LoopbackSmtpServer : IAsyncDisposable
             };
 
             await writer.WriteLineAsync("220 loopback");
+            var recipient = "";
             while (await reader.ReadLineAsync(_stop.Token) is { } line)
             {
-                if (line.StartsWith("DATA", StringComparison.OrdinalIgnoreCase))
+                if (line.StartsWith("RCPT TO:", StringComparison.OrdinalIgnoreCase))
+                {
+                    recipient = line["RCPT TO:".Length..].Trim('<', '>', ' ');
+                    if (Refuses(recipient))
+                    {
+                        await writer.WriteLineAsync("550 no such mailbox");
+                        continue;
+                    }
+                }
+                else if (line.StartsWith("DATA", StringComparison.OrdinalIgnoreCase))
                 {
                     await writer.WriteLineAsync("354 go ahead");
                     var message = new StringBuilder();
                     while (await reader.ReadLineAsync(_stop.Token) is { } data && data != ".")
                         message.AppendLine(data.StartsWith("..", StringComparison.Ordinal) ? data[1..] : data);
                     _messages.Enqueue(message.ToString());
+                    _recipients.Enqueue(recipient);
+                    Accepted(recipient);
                 }
                 else if (line.StartsWith("QUIT", StringComparison.OrdinalIgnoreCase))
                 {

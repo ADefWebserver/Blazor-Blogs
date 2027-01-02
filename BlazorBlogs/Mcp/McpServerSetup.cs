@@ -23,7 +23,9 @@ public static class McpServerSetup
         typeof(StatusTools),
         typeof(RequestTools),
         typeof(PostTools),
-        typeof(CategoryTools)
+        typeof(CategoryTools),
+        typeof(NewsletterTools),
+        typeof(CampaignTools)
     ];
 
     private const long MaxRequestBytes = 2 * 1024 * 1024;
@@ -57,8 +59,12 @@ public static class McpServerSetup
         services.AddScoped<McpRequestSender>();
         services.AddRequestAction<DeletePostAction>("delete_post");
         services.AddRequestAction<DeleteCategoryAction>("delete_category");
+        services.AddRequestAction<DeleteNewsletterAction>("delete_newsletter");
+        services.AddRequestAction<CampaignTestAction>("campaign_test");
+        services.AddRequestAction<CampaignSendAction>(McpRequestService.CampaignSend);
         services.AddSingleton<HtmlContentGuard>();
         services.AddScoped<ContentAdministrationService>();
+        services.AddScoped<CampaignDispatchService>();
 
         // Not a default scheme: pages and controllers ignore the token, and /mcp ignores the cookie
         authenticationBuilder.AddScheme<AuthenticationSchemeOptions, McpTokenHandler>(McpTokenHandler.SchemeName, null);

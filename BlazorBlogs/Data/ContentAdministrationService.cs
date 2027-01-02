@@ -18,6 +18,17 @@ public sealed record TextEdit(
     [property: Description("The text to replace. It must occur exactly once in the stored HTML.")] string OldText,
     [property: Description("The new text. Empty removes the old text.")] string NewText);
 
+/// <summary>New values of a newsletter. Null means unchanged.</summary>
+public sealed record NewsletterPatch(
+    string Title,
+    string ContentHtml,
+    IReadOnlyList<TextEdit> ContentEdits,
+    DateTime? Date);
+
+public sealed record NewsletterSummary(int NewsletterId, string Title, DateTime Date);
+
+public sealed record NewsletterDetails(int NewsletterId, string Title, string ContentHtml, DateTime Date, string Version);
+
 /// <summary>New values of a category. Null means unchanged.</summary>
 public sealed record CategoryPatch(string Title, string Description);
 
@@ -47,6 +58,7 @@ public sealed class ContentAdministrationService(
     TimeProvider time)
 {
     public const int PostPageSize = 20;
+    public const int NewsletterPageSize = 20;
     public const int CategoryPageSize = 100;
     private const int MaxTitleLength = 500;
     private const int MaxDescriptionLength = 500;
@@ -252,6 +264,90 @@ public sealed class ContentAdministrationService(
             () => blogs.DeleteCategoryAsync(new CategoryDTO { CategoryId = categoryId.ToString() }),
             ct);
 
+    // Newsletters
+
+    public async Task<PagedResult<NewsletterSummary>> ListNewslettersAsync(int page, CancellationToken ct)
+    {
+        CheckPage(page);
+        var items = await context.Newsletters.AsNoTracking()
+            .OrderByDescending(x => x.NewsletterDate)
+            .ThenByDescending(x => x.Id)
+            .Skip((page - 1) * NewsletterPageSize)
+            .Take(NewsletterPageSize)
+            .Select(x => new NewsletterSummary(x.Id, x.NewsletterTitle, x.NewsletterDate))
+            .ToListAsync(ct);
+        return new PagedResult<NewsletterSummary>(items, page, NewsletterPageSize, await context.Newsletters.CountAsync(ct));
+    }
+
+    public async Task<NewsletterDetails> GetNewsletterAsync(int newsletterId, CancellationToken ct)
+    {
+        var row = await context.Newsletters.AsNoTracking().SingleOrDefaultAsync(x => x.Id == newsletterId, ct)
+            ?? throw new KeyNotFoundException($"There is no newsletter {newsletterId}.");
+        return new NewsletterDetails(
+            row.Id,
+            row.NewsletterTitle,
+            row.NewsletterContent,
+            row.NewsletterDate,
+            GetVersion(row.NewsletterDate, row.NewsletterTitle, row.NewsletterContent));
+    }
+
+    public async Task<NewsletterDetails> CreateNewsletterAsync(NewsletterPatch newsletter, CancellationToken ct)
+    {
+        var title = CheckTitle(newsletter.Title);
+        var content = newsletter.ContentHtml ?? throw Invalid("contentHtml is missing.", "contentHtml");
+        CheckHtml("contentHtml", content, null);
+
+        var created = await blogs.CreateNewslettersAsync(new BlogDTO
+        {
+            BlogTitle = title,
+            BlogContent = content,
+            BlogDate = CheckDate(newsletter.Date) ?? time.GetLocalNow().DateTime
+        });
+        return await GetNewsletterAsync(created.Id, CancellationToken.None);
+    }
+
+    /// <param name="beforeSave">Gets the stored newsletter after all checks. If it throws, nothing is changed.</param>
+    public Task<NewsletterDetails> UpdateNewsletterAsync(
+        int newsletterId,
+        string version,
+        NewsletterPatch patch,
+        Func<NewsletterDetails, Task> beforeSave,
+        CancellationToken ct) =>
+        locks.RunAsync(
+            $"newsletter:{newsletterId}",
+            async () =>
+            {
+                var old = await GetNewsletterAsync(newsletterId, ct);
+                CheckVersion(version, old.Version, "newsletter");
+                if (patch is { Title: null, ContentHtml: null, ContentEdits: null, Date: null })
+                    throw Invalid("Send at least one field to change.");
+
+                var content = GetNewContent(old.ContentHtml, patch.ContentHtml, patch.ContentEdits);
+                CheckHtml("contentHtml", content, old.ContentHtml);
+                var newsletter = new BlogDTO
+                {
+                    BlogId = newsletterId,
+                    BlogTitle = patch.Title is null ? old.Title : CheckTitle(patch.Title),
+                    BlogContent = content,
+                    BlogDate = CheckDate(patch.Date) ?? old.Date
+                };
+
+                await beforeSave(old);
+
+                if (!await blogs.UpdateNewslettersAsync(newsletter))
+                    throw new KeyNotFoundException($"There is no newsletter {newsletterId}.");
+                return await GetNewsletterAsync(newsletterId, CancellationToken.None);
+            },
+            ct);
+
+    /// <summary>Also deletes its campaigns and their send records.</summary>
+    /// <returns>False if the newsletter does not exist.</returns>
+    public Task<bool> DeleteNewsletterAsync(int newsletterId, CancellationToken ct) =>
+        locks.RunAsync(
+            $"newsletter:{newsletterId}",
+            () => blogs.DeleteNewslettersAsync(new BlogDTO { BlogId = newsletterId }),
+            ct);
+
     private static IQueryable<CategoryDetails> SelectCategories(IQueryable<Categorys> rows) =>
         rows.AsNoTracking().Select(x => new CategoryDetails(
             x.CategoryId,
@@ -343,8 +439,8 @@ public sealed class ContentAdministrationService(
     private static string CheckTitle(string title)
     {
         title = title?.Trim();
-        if (string.IsNullOrEmpty(title) || title.Length > MaxTitleLength)
-            throw Invalid($"title must have 1 to {MaxTitleLength} characters.", "title");
+        if (string.IsNullOrEmpty(title) || title.Length > MaxTitleLength || title.Any(char.IsControl))
+            throw Invalid($"title must have 1 to {MaxTitleLength} characters, without line breaks.", "title");
         return title;
     }
 
