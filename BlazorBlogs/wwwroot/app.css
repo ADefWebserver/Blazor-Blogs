@@ -1300,3 +1300,14 @@ body:has(.modal[style*="display:block"]) {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+.bb-assistant-text {
+    max-height: 24rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.bb-assistant-facts dt {
+    font-weight: 600;
+}

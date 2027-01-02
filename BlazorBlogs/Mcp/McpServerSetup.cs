@@ -4,6 +4,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using BlazorBlogs.Data;
+using BlazorBlogs.Mcp.Requests;
+using BlazorBlogs.Mcp.Requests.Actions;
 using BlazorBlogs.Mcp.Tools;
 
 namespace BlazorBlogs.Mcp;
@@ -19,6 +21,7 @@ public static class McpServerSetup
     private static readonly IEnumerable<Type> ToolTypes =
     [
         typeof(StatusTools),
+        typeof(RequestTools),
         typeof(PostTools),
         typeof(CategoryTools)
     ];
@@ -50,6 +53,10 @@ public static class McpServerSetup
         services.AddSingleton<RecordLocks>();
         services.AddScoped<McpAuditDetails>();
         services.AddScoped<McpToolFilter>();
+        services.AddScoped<McpRequestService>();
+        services.AddScoped<McpRequestSender>();
+        services.AddRequestAction<DeletePostAction>("delete_post");
+        services.AddRequestAction<DeleteCategoryAction>("delete_category");
         services.AddSingleton<HtmlContentGuard>();
         services.AddScoped<ContentAdministrationService>();
 
@@ -76,6 +83,11 @@ public static class McpServerSetup
                 .AddCallToolFilter(McpToolFilter.WrapCall)
                 .AddListToolsFilter(McpToolFilter.WrapList));
     }
+
+    // The name without "request_" is the name of the tool
+    private static void AddRequestAction<TAction>(this IServiceCollection services, string name)
+        where TAction : class, IMcpRequestAction =>
+        services.AddKeyedScoped<IMcpRequestAction, TAction>(name);
 
     public static void MapMcpAdministration(this WebApplication app)
     {

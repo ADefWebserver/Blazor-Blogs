@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using BlazorBlogs.Data;
+using BlazorBlogs.Mcp.Requests;
 using ModelContextProtocol.Server;
 
 namespace BlazorBlogs.Mcp.Tools;
@@ -8,6 +9,7 @@ namespace BlazorBlogs.Mcp.Tools;
 public sealed class PostTools(
     McpCallerAccessor callers,
     ContentAdministrationService content,
+    McpRequestSender requests,
     McpAuditService audit,
     McpAuditDetails details,
     TimeProvider time)
@@ -122,6 +124,15 @@ public sealed class PostTools(
             ct);
         return ToResult(caller, post);
     }
+
+    [McpServerTool(Name = "request_delete_post", Title = "Ask to delete a post", ReadOnly = false, Destructive = false)]
+    [McpToolInfo(McpToolKind.Ask)]
+    [Description("Asks an administrator to delete a post. Changes nothing until the request is approved on the website.")]
+    public Task<object> RequestDeletePost(
+        [Description("The id of the post.")] int postId,
+        [Description("Why, in 1 to 500 characters. The administrator sees it.")] string reason,
+        CancellationToken ct = default) =>
+        requests.AskAsync("delete_post", new { postId }, reason, ct);
 
     private object ToResult(McpCaller caller, PostDetails post) => new
     {

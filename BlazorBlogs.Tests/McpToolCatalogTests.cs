@@ -10,15 +10,16 @@ public sealed class McpToolCatalogTests
 {
     private static readonly string[] ReadTools =
     [
-        "get_site_status",
+        "get_site_status", "list_requests", "get_request",
         "list_posts", "get_post",
         "list_categories"
     ];
 
     private static readonly string[] OtherTools =
     [
-        "create_post", "update_post",
-        "create_category", "update_category"
+        "cancel_request",
+        "create_post", "update_post", "request_delete_post",
+        "create_category", "update_category", "request_delete_category"
     ];
 
     [Fact]

@@ -1,10 +1,6 @@
-using System.Data.Common;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using BlazorBlogs.Data;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -22,8 +18,6 @@ public sealed class McpToolFilter(
     IOptionsMonitor<McpOptions> options,
     ILogger<McpToolFilter> logger)
 {
-    private sealed record Error(string Code, string Message, object Details = null);
-
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> WrapCall(
         McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
         (context, ct) => context.Services.GetRequiredService<McpToolFilter>().CallAsync(context, next, ct);
@@ -66,18 +60,18 @@ public sealed class McpToolFilter(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            return ToResult(Map(ex, name));
+            return ToResult(McpErrorMapper.Map(ex, name, logger));
         }
 
         if (info.Kind != McpToolKind.Read)
         {
             if (caller.Access != McpAccess.Full)
-                return ToResult(new Error(
+                return ToResult(new McpError(
                     McpErrors.Forbidden,
                     "This access token can only read. An administrator can create a token with full access on the Assistants page."));
 
             if (limits.TakeWrite(caller.TokenId, options.CurrentValue.WritesPerMinute) is int seconds)
-                return ToResult(new Error(
+                return ToResult(new McpError(
                     McpErrors.RateLimited,
                     $"Too many changes in one minute. Try again in {seconds} seconds.",
                     new { retryAfterSeconds = seconds }));
@@ -116,7 +110,7 @@ public sealed class McpToolFilter(
             {
                 logger.LogError("The result of {Tool} has {Length} characters, which is too long.", name, length);
                 outcome = McpErrors.ResultTooLarge;
-                return ToResult(new Error(outcome, "The result is too long. Ask for a smaller part."));
+                return ToResult(new McpError(outcome, "The result is too long. Ask for a smaller part."));
             }
 
             outcome = result.IsError == true ? McpErrors.InternalError : McpAuditService.Ok;
@@ -124,7 +118,7 @@ public sealed class McpToolFilter(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            var error = Map(ex, name);
+            var error = McpErrorMapper.Map(ex, name, logger);
             outcome = error.Code;
             return ToResult(error);
         }
@@ -161,38 +155,7 @@ public sealed class McpToolFilter(
                 new { fields = unknown, allowed = known });
     }
 
-    private Error Map(Exception exception, string tool)
-    {
-        switch (exception)
-        {
-            case McpToolException ex:
-                return new Error(ex.Code, ex.Message, ex.Details);
-            case KeyNotFoundException ex:
-                return new Error(McpErrors.NotFound, ex.Message);
-            case ThemePackageValidationException or ThemePackageTooLargeException:
-                return new Error(McpErrors.ValidationFailed, exception.Message);
-            case ThemePackageConflictException:
-                return new Error(McpErrors.Conflict, exception.Message);
-            case ArgumentException or JsonException:
-                logger.LogInformation(exception, "Wrong arguments for {Tool}.", tool);
-                return new Error(McpErrors.ValidationFailed, WithoutParameterName(exception.Message));
-            case DbException or DbUpdateException or RetryLimitExceededException
-                or IOException or UnauthorizedAccessException or TimeoutException:
-                logger.LogError(exception, "{Tool} could not reach the database or a file.", tool);
-                return new Error(McpErrors.Unavailable, "The database or a file of this site is not available. Try again later.");
-            default:
-                logger.LogError(exception, "{Tool} failed.", tool);
-                return new Error(McpErrors.InternalError, "The tool failed. Details are in the log of the server.");
-        }
-    }
-
-    private static string WithoutParameterName(string message)
-    {
-        var index = message.IndexOf(" (Parameter '", StringComparison.Ordinal);
-        return index < 0 ? message : message[..index];
-    }
-
-    private static CallToolResult ToResult(Error error) => new()
+    private static CallToolResult ToResult(McpError error) => new()
     {
         IsError = true,
         Content = [new TextContentBlock

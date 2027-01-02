@@ -3,6 +3,7 @@
 @attribute [Authorize(Roles = "Administrators")]
 @using BlazorBlogs.Data.Models
 @using BlazorBlogs.Mcp
+@using BlazorBlogs.Mcp.Requests
 @using Microsoft.AspNetCore.Authorization
 @using Microsoft.Extensions.Options
 @using System.Security.Claims
@@ -64,6 +65,46 @@
             <li>Refund a purchase (use Stripe) or moderate comments (use Disqus).</li>
         </ul>
     </details>
+</section>
+
+<section class="settings-card" aria-labelledby="requests-heading">
+    <div class="bb-section-heading">
+        <div>
+            <h2 id="requests-heading">Requests</h2>
+            <p>Changes that assistants ask for. Nothing happens until you approve one.</p>
+        </div>
+        @if (Waiting > 0)
+        {
+            <span class="bb-badge">@Waiting waiting</span>
+        }
+    </div>
+    @if (Requests.Items.Count == 0)
+    {
+        <p>There are no requests.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Time (UTC)</th><th>Request</th><th>Asked by</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var request in Requests.Items)
+                    {
+                        <tr>
+                            <td>@Show(request.CreatedUtc)</td>
+                            <td><a href="@($"assistants/requests/{request.RequestId}")">@request.Summary</a></td>
+                            <td>@request.RequestedBy</td>
+                            <td>@(request.Interrupted ? "Interrupted" : request.Status)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <nav class="pager" aria-label="Request pages">
+            <button class="btn btn-secondary" disabled="@(Requests.Page == 1)" @onclick="() => RunAsync(() => LoadRequestsAsync(Requests.Page - 1))">← Newer</button>
+            <button class="btn btn-secondary" disabled="@(Requests.Page * Requests.PageSize >= Requests.Total)" @onclick="() => RunAsync(() => LoadRequestsAsync(Requests.Page + 1))">Older →</button>
+        </nav>
+    }
 </section>
 
 <section class="settings-card" aria-labelledby="new-token-heading">
@@ -223,8 +264,8 @@
             </table>
         </div>
         <nav class="pager" aria-label="Activity pages">
-            <button class="btn btn-secondary" disabled="@(Activity.Page == 1)" @onclick="() => LoadActivityAsync(Activity.Page - 1)">← Newer</button>
-            <button class="btn btn-secondary" disabled="@(Activity.Page * Activity.PageSize >= Activity.Total)" @onclick="() => LoadActivityAsync(Activity.Page + 1)">Older →</button>
+            <button class="btn btn-secondary" disabled="@(Activity.Page == 1)" @onclick="() => RunAsync(() => LoadActivityAsync(Activity.Page - 1))">← Newer</button>
+            <button class="btn btn-secondary" disabled="@(Activity.Page * Activity.PageSize >= Activity.Total)" @onclick="() => RunAsync(() => LoadActivityAsync(Activity.Page + 1))">Older →</button>
         </nav>
     }
 </section>
@@ -237,6 +278,8 @@
     private string ErrorMessage;
     private string EndpointUrl = "";
     private IReadOnlyList<McpTokenInfo> Tokens = [];
+    private PagedResult<McpRequestInfo> Requests = new([], 1, McpRequestService.PageSize, 0);
+    private int Waiting;
     private PagedResult<McpAuditEntry> Activity = new([], 1, McpAuditService.PageSize, 0);
 
     private string Name = "";
@@ -263,8 +306,15 @@
         await WithAsync<GeneralSettingsService>(async x =>
             Enabled = bool.TryParse(await x.GetSettingAsync(McpServerSetup.EnabledSetting), out var on) && on);
         await WithAsync<McpTokenService>(async x => Tokens = await x.ListAsync());
+        await LoadRequestsAsync(1);
         await LoadActivityAsync(1);
     }
+
+    private Task LoadRequestsAsync(int page) => WithAsync<McpRequestService>(async x =>
+    {
+        Requests = await x.ListAsync(null, null, page, default);
+        Waiting = (await x.ListAsync(McpStatus.Waiting, null, 1, default)).Total;
+    });
 
     private async Task LoadActivityAsync(int page)
     {

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using BlazorBlogs.Data;
+using BlazorBlogs.Mcp.Requests;
 using ModelContextProtocol.Server;
 
 namespace BlazorBlogs.Mcp.Tools;
@@ -8,6 +9,7 @@ namespace BlazorBlogs.Mcp.Tools;
 public sealed class CategoryTools(
     McpCallerAccessor callers,
     ContentAdministrationService content,
+    McpRequestSender requests,
     McpAuditService audit,
     McpAuditDetails details)
 {
@@ -68,6 +70,15 @@ public sealed class CategoryTools(
             ct);
         return ToResult(category);
     }
+
+    [McpServerTool(Name = "request_delete_category", Title = "Ask to delete a category", ReadOnly = false, Destructive = false)]
+    [McpToolInfo(McpToolKind.Ask)]
+    [Description("Asks an administrator to delete a category. Its posts stay. Changes nothing until the request is approved on the website.")]
+    public Task<object> RequestDeleteCategory(
+        [Description("The id of the category.")] int categoryId,
+        [Description("Why, in 1 to 500 characters. The administrator sees it.")] string reason,
+        CancellationToken ct = default) =>
+        requests.AskAsync("delete_category", new { categoryId }, reason, ct);
 
     private static object ToResult(CategoryDetails category, bool cut = false) => new
     {

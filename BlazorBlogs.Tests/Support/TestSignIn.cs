@@ -21,8 +21,8 @@ internal static class TestSignIn
             var principal = await factory.CreateAsync((await users.FindByIdAsync(userId))!);
             var properties = new AuthenticationProperties
             {
-                IssuedUtc = DateTimeOffset.UtcNow,
-                ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1)
+                IssuedUtc = host.Clock.GetUtcNow(),
+                ExpiresUtc = host.Clock.GetUtcNow().AddHours(1)
             };
             var ticket = new AuthenticationTicket(principal, properties, IdentityConstants.ApplicationScheme);
             return $"{options.Cookie.Name}={options.TicketDataFormat.Protect(ticket)}";
