@@ -10,10 +10,16 @@ public sealed class McpToolCatalogTests
 {
     private static readonly string[] ReadTools =
     [
-        "get_site_status"
+        "get_site_status",
+        "list_posts", "get_post",
+        "list_categories"
     ];
 
-    private static readonly string[] OtherTools = [];
+    private static readonly string[] OtherTools =
+    [
+        "create_post", "update_post",
+        "create_category", "update_category"
+    ];
 
     [Fact]
     public async Task TheListOfTools_IsTheExpectedOne()

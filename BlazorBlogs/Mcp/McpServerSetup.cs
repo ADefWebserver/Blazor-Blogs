@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
+using BlazorBlogs.Data;
 using BlazorBlogs.Mcp.Tools;
 
 namespace BlazorBlogs.Mcp;
@@ -15,7 +16,12 @@ public static class McpServerSetup
 
     /// <summary>The classes that hold the tools.</summary>
     /// <remarks>Not an array: the SDK would take it for one object that has tools.</remarks>
-    private static readonly IEnumerable<Type> ToolTypes = [typeof(StatusTools)];
+    private static readonly IEnumerable<Type> ToolTypes =
+    [
+        typeof(StatusTools),
+        typeof(PostTools),
+        typeof(CategoryTools)
+    ];
 
     private const long MaxRequestBytes = 2 * 1024 * 1024;
 
@@ -44,6 +50,8 @@ public static class McpServerSetup
         services.AddSingleton<RecordLocks>();
         services.AddScoped<McpAuditDetails>();
         services.AddScoped<McpToolFilter>();
+        services.AddSingleton<HtmlContentGuard>();
+        services.AddScoped<ContentAdministrationService>();
 
         // Not a default scheme: pages and controllers ignore the token, and /mcp ignores the cookie
         authenticationBuilder.AddScheme<AuthenticationSchemeOptions, McpTokenHandler>(McpTokenHandler.SchemeName, null);
