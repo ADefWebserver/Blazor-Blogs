@@ -10,7 +10,7 @@ See: [How to Use AI to Deploy and Update Your Blazor Blogs Website](https://blaz
 ## Live example site: https://blazorblogs.azurewebsites.net
 #### Also see: [Installing Blazor-Blogs on Microsoft Azure (Manual Method)](https://blazorblogs.azurewebsites.net/ViewBlogPost/1007 "Installing Blazor-Blogs on Microsoft Azure")
 
-## Blazor Blogs 10.08.00
+## Blazor Blogs 10.09.00
 
 [Read the 10.06.00 release announcement](https://blazorblogs.azurewebsites.net/ViewBlogPost/1014)
 
@@ -47,6 +47,17 @@ See: [How to Use AI to Deploy and Update Your Blazor Blogs Website](https://blaz
   non-executable CSS/asset themes stored with persistent user content.
 * Deterministic feature verification and external evidence ownership are tracked in
   [Docs/Feature-Test-Matrix.md](Docs/Feature-Test-Matrix.md).
+
+#### 10.09.00 highlights
+
+* AI assistants such as Claude can administer the site through an MCP server at
+  `/mcp`. It is off until an administrator turns it on. See
+  [Administration with an AI assistant](#administration-with-an-ai-assistant).
+* Changes that delete something, email people, or touch users, settings or the theme
+  wait until an administrator approves them on the website.
+* The last administrator can no longer be deleted, demoted or set to "not confirmed".
+* An email that cannot be built or sent is reported as an error, and resending a
+  purchase says how many emails were sent, held back or failed.
 
 #### Core capabilities
 
@@ -221,6 +232,65 @@ and remain on the configured persistent filesystem. To deactivate a theme and
 restore the built-in appearance, use **Deactivate** in Settings. An active theme
 must be deactivated before it can be deleted. If an active package becomes
 unavailable, the application logs its package ID and falls back to built-in styles.
+
+### Administration with an AI assistant
+
+The site has a server for the
+[Model Context Protocol](https://modelcontextprotocol.io) with 54 tools. An assistant
+can write posts, categories and newsletters, look at settings, users, purchases and
+logs, and ask for changes that you approve.
+
+**Connect**
+
+1. Open **Administration > Assistants** and check **Assistants may use this site**.
+2. Create an access token. **Read only** can look at things; **Full** can also write
+   and ask for changes. The token is shown once and acts in your name.
+3. For Claude Code, run the command that the page shows:
+
+   ```text
+   claude mcp add --transport http blazor-blogs https://<your-site>/mcp --header "Authorization: Bearer <token>"
+   ```
+
+   For a custom connector in Claude, use the address `https://<your-site>/mcp` and the
+   request header `Authorization: Bearer <token>`. The site must be reachable from the
+   internet, and on Team and Enterprise plans all members share the header.
+
+**What happens at once, and what waits**
+
+| At once | Waits for your approval on the website |
+|---|---|
+| Create and edit posts, categories and newsletters. Posts are public at once | Delete anything |
+| Create a folder, edit a download, create a campaign | Send a campaign or any other email |
+| Create an upload link, where you choose the file in your browser | Change users, settings, payments or the theme |
+
+An approved campaign is sent in batches of 20, while the assistant keeps asking for the
+next one. Passwords and keys can only be set on the website. A tool cannot add scripts
+to a post, a newsletter or the site header.
+
+**Safety**
+
+* Revoke a token on the Assistants page. It also stops working when its owner is no
+  longer an administrator.
+* The Assistants page lists every change with the token and the result, and keeps the
+  old text of edited posts, newsletters, categories and downloads for 180 days.
+* What an assistant reads goes to the company that runs it. That can include names,
+  email addresses, purchases and log lines.
+* `/mcp` needs HTTPS. Behind a proxy that ends HTTPS, set
+  `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`. Set a **Site base URL** in Settings, so
+  that links in emails and for approvals have the public address.
+
+**Configuration.** All keys are optional and belong to the section `Mcp`, for example
+`Mcp__Disabled=true` as an environment variable.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Disabled` | `false` | Turns the feature off, whatever the page says |
+| `RequestsPerMinute`, `WritesPerMinute` | `120`, `30` | Limits for each token |
+| `ApprovalHours` | `24` | How long a request waits, and how long a campaign may be sent after approval |
+| `UploadLinkMinutes` | `60` | How long an upload link works |
+| `CampaignBatchSize`, `CampaignBatchSeconds` | `20`, `45` | Limits of one batch |
+| `AuditDays`, `RequestDays` | `180`, `30` | How long activity and requests are kept |
+| `AllowedFrameHosts` | YouTube and Vimeo | Hosts whose videos a tool may embed |
 
 ### Installing
 

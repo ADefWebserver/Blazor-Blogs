@@ -196,16 +196,19 @@ public sealed class McpAuditService(
                 .ToListAsync());
             context.McpAccessTokens.RemoveRange(await context.McpAccessTokens
                 .Where(x => x.ExpiresUtc < auditLimit || x.RevokedUtc < auditLimit)
+                .OrderBy(x => x.TokenId)
                 .Take(most)
                 .ToListAsync());
 
             var requestLimit = now.UtcDateTime.AddDays(-settings.RequestDays);
             context.McpRequests.RemoveRange(await context.McpRequests
                 .Where(x => (x.FinishedUtc ?? x.ExpiresUtc) < requestLimit)
+                .OrderBy(x => x.RequestId)
                 .Take(most)
                 .ToListAsync());
             context.McpUploads.RemoveRange(await context.McpUploads
                 .Where(x => (x.FinishedUtc ?? x.ExpiresUtc) < requestLimit)
+                .OrderBy(x => x.UploadId)
                 .Take(most)
                 .ToListAsync());
 

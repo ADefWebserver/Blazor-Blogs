@@ -317,7 +317,7 @@ public sealed class CampaignDispatchServiceTests
         var send = await site.Assistant.CallAsync("request_campaign_send", new { campaignId = CampaignSite.CampaignId, reason = "x" });
         var test = await site.Assistant.CallAsync("request_campaign_test", new { campaignId = CampaignSite.CampaignId, reason = "x" });
 
-        Assert.Equal([code, code, code], new[] { batch.Code, send.Code, test.Code });
+        Assert.All([batch, send, test], x => Assert.Equal(code, x.Code));
         Assert.Empty(site.Mail.Messages);
     }
 

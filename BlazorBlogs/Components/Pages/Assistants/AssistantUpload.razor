@@ -69,7 +69,7 @@ else if (Info is not null)
             <form method="post" enctype="multipart/form-data" action="@($"/api/assistants/uploads/{Info.UploadId}")">
                 <AntiforgeryToken />
                 <label for="upload-file">@FileLabel</label>
-                <input id="upload-file" class="form-control" type="file" name="file" accept="@Accept" required />
+                <input id="upload-file" class="form-control mb-3" type="file" name="file" accept="@Accept" required />
                 <div class="bb-button-row">
                     <button type="submit" class="btn btn-primary">Upload</button>
                 </div>

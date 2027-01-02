@@ -52,11 +52,11 @@ public sealed class CampaignSendAction(
         if (campaign.Remaining == 0)
             throw new McpToolException(McpErrors.Conflict, "Every subscriber already has this campaign.");
 
-        var warnings = new List<string> { $"{campaign.Remaining} people get an email. This cannot be undone." };
+        var warnings = new List<string> { $"{(campaign.Remaining == 1 ? "One person gets" : $"{campaign.Remaining} people get")} an email. This cannot be undone." };
         if (new Uri(siteUrl).IsLoopback)
             warnings.Add("The configured site address uses localhost, so the links in the email will not work for the recipients.");
         return new RequestPreview(
-            $"Send campaign {arguments.CampaignId} \"{McpText.Cut(content.Subject)}\" to {campaign.Remaining} subscribers",
+            $"Send campaign {arguments.CampaignId} \"{McpText.Cut(content.Subject)}\" to {campaign.Remaining} {(campaign.Remaining == 1 ? "subscriber" : "subscribers")}",
             arguments.CampaignId.ToString(),
             [
                 new("Subject", content.Subject, null),

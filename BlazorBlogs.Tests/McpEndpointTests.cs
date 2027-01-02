@@ -43,7 +43,7 @@ public sealed class McpEndpointTests
         Assert.Contains("get_site_status", names);
         Assert.Equal(AppSchema.CurrentVersion, status.GetProperty("version").GetString());
         Assert.Equal("https://localhost/", status.GetProperty("siteUrl").GetString());
-        Assert.Equal("blazor-blogs", assistant.Client.ServerInfo.Name);
+        Assert.Equal("blazor-blogs", assistant.Client.ServerInfo?.Name);
         Assert.Contains("request_", assistant.Client.ServerInstructions);
     }
 

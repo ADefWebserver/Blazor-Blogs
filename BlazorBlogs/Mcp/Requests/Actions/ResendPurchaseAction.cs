@@ -20,7 +20,7 @@ public sealed class ResendPurchaseAction(
                 $"There is no paid purchase {arguments.PurchaseId} with an email address.");
 
         var address = purchases[0].BuyerEmail;
-        var warnings = new List<string> { $"{purchases.Count} emails are sent to this buyer." };
+        var warnings = new List<string> { purchases.Count == 1 ? "One email is sent to this buyer." : $"{purchases.Count} emails are sent to this buyer." };
         // For a buyer with an account the link does not change
         if (string.IsNullOrWhiteSpace(purchases[0].UserId))
             warnings.Add("Each email has a new link, and the old one stops working. A purchase whose link was sent in the last 15 minutes is left out.");
