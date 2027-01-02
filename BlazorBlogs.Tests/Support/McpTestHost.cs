@@ -1,10 +1,18 @@
+using System.Net.Http.Headers;
+using System.Text.Json;
 using BlazorBlogs.Data;
+using BlazorBlogs.Data.Models;
+using BlazorBlogs.Mcp;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 
 namespace BlazorBlogs.Tests.Support;
 
@@ -18,9 +26,18 @@ internal class McpTestHost : WebApplicationFactory<Program>
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), "blazorblogs-tests", Guid.NewGuid().ToString("N"));
     private readonly string _databaseName = Guid.NewGuid().ToString("N");
+    private readonly Dictionary<string, string?> _configuration;
+    private readonly Action<IServiceCollection>? _services;
+    private readonly string _environment;
 
-    public McpTestHost()
+    public McpTestHost(
+        Dictionary<string, string?>? configuration = null,
+        Action<IServiceCollection>? services = null,
+        string environment = "Production")
     {
+        _configuration = configuration ?? [];
+        _services = services;
+        _environment = environment;
         Directory.CreateDirectory(Path.Combine(ContentRoot, "wwwroot"));
         ClientOptions.BaseAddress = new Uri("https://localhost");
         ClientOptions.AllowAutoRedirect = false;
@@ -28,34 +45,150 @@ internal class McpTestHost : WebApplicationFactory<Program>
 
     public string ContentRoot => Path.Combine(_root, "site");
     public string UserContent => Path.Combine(_root, "content");
-
-    protected virtual string EnvironmentName => "Production";
+    public TestClock Clock { get; } = new();
+    public TestLog Log { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment(EnvironmentName);
+        builder.UseEnvironment(_environment);
         builder.UseContentRoot(ContentRoot);
         builder.UseWebRoot(Path.Combine(ContentRoot, "wwwroot"));
         builder.UseSetting("Storage:UserContentPath", UserContent);
+        foreach (var (key, value) in _configuration)
+            builder.UseSetting(key, value);
+        builder.ConfigureLogging(logging => logging.AddProvider(Log));
         builder.ConfigureServices(services =>
         {
             UseMemory<BlazorBlogsContext>(services, "blogs");
             UseMemory<ApplicationDbContext>(services, "identity");
-            ConfigureTestServices(services);
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
+            _services?.Invoke(services);
         });
-    }
-
-    protected virtual void ConfigureTestServices(IServiceCollection services)
-    {
     }
 
     private void UseMemory<TContext>(IServiceCollection services, string name)
         where TContext : DbContext
     {
-        services.RemoveAll<DbContextOptions<TContext>>();
-        services.RemoveAll<IDbContextOptionsConfiguration<TContext>>();
+        RemoveContext<TContext>(services);
         services.AddDbContext<TContext>(options =>
             options.UseInMemoryDatabase($"{_databaseName}-{name}"));
+    }
+
+    public static void RemoveContext<TContext>(IServiceCollection services)
+        where TContext : DbContext
+    {
+        services.RemoveAll<DbContextOptions<TContext>>();
+        services.RemoveAll<IDbContextOptionsConfiguration<TContext>>();
+    }
+
+    /// <summary>Starts a host with a current database, the feature turned on and one administrator.</summary>
+    public static async Task<McpTestHost> StartAsync(
+        Dictionary<string, string?>? configuration = null,
+        Action<IServiceCollection>? services = null)
+    {
+        var host = new McpTestHost(configuration, services);
+        await host.EnableAsync();
+        host.AdministratorId = await host.AddUserAsync("admin");
+        return host;
+    }
+
+    public string AdministratorId { get; private set; } = "";
+
+    public async Task EnableAsync()
+    {
+        await SetSettingAsync("VersionNumber", AppSchema.CurrentVersion);
+        await SetSettingAsync("McpEnabled", "True");
+    }
+
+    public Task SetSettingAsync(string name, string value) =>
+        WithAsync<GeneralSettingsService>(x => x.SetSettingAsync(name, value));
+
+    public Task<string> GetSettingAsync(string name) =>
+        WithAsync<GeneralSettingsService, string>(x => x.GetSettingAsync(name));
+
+    public async Task WithAsync<T>(Func<T, Task> action) where T : notnull
+    {
+        await using var scope = Services.CreateAsyncScope();
+        await action(scope.ServiceProvider.GetRequiredService<T>());
+    }
+
+    public async Task<TResult> WithAsync<T, TResult>(Func<T, Task<TResult>> action) where T : notnull
+    {
+        await using var scope = Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<T>());
+    }
+
+    public Task<T> DbAsync<T>(Func<BlazorBlogsContext, Task<T>> action) => WithAsync(action);
+
+    /// <summary>Adds rows to the blog database.</summary>
+    public Task AddAsync(params object[] rows) => WithAsync<BlazorBlogsContext>(async context =>
+    {
+        context.AddRange(rows);
+        await context.SaveChangesAsync();
+    });
+
+    public Task<string> AddUserAsync(string name, bool administrator = true, bool confirmed = true) =>
+        WithAsync<IServiceProvider, string>(async services =>
+        {
+            var users = services.GetRequiredService<UserManager<ApplicationUser>>();
+            var roles = services.GetRequiredService<RoleManager<IdentityRole>>();
+            const string role = UserAdministrationService.AdministratorsRole;
+            if (!await roles.RoleExistsAsync(role))
+                Assert.True((await roles.CreateAsync(new IdentityRole(role))).Succeeded);
+
+            var user = new ApplicationUser
+            {
+                UserName = name,
+                Email = $"{name}@example.com",
+                DisplayName = name,
+                EmailConfirmed = confirmed
+            };
+            Assert.True((await users.CreateAsync(user)).Succeeded);
+            if (administrator)
+                Assert.True((await users.AddToRoleAsync(user, role)).Succeeded);
+
+            // The two contexts share one database in production, but not in memory
+            var context = services.GetRequiredService<BlazorBlogsContext>();
+            context.AspNetUsers.Add(new AspNetUsers
+            {
+                Id = user.Id,
+                UserName = name,
+                Email = user.Email,
+                DisplayName = name,
+                EmailConfirmed = confirmed
+            });
+            await context.SaveChangesAsync();
+            return user.Id;
+        });
+
+    public Task ChangeUserAsync(string userId, Func<UserManager<ApplicationUser>, ApplicationUser, Task> change) =>
+        WithAsync<UserManager<ApplicationUser>>(async users => await change(users, (await users.FindByIdAsync(userId))!));
+
+    public Task<McpTokenCreated> CreateTokenAsync(
+        McpAccess access = McpAccess.Full,
+        string? userId = null,
+        int days = 90,
+        string name = "Test") =>
+        WithAsync<McpTokenService, McpTokenCreated>(x => x.CreateAsync(userId ?? AdministratorId, name, access, days));
+
+    /// <summary>Connects the client of the SDK, with a new token if none is given.</summary>
+    public async Task<TestAssistant> ConnectAsync(
+        McpAccess access = McpAccess.Full,
+        string? userId = null,
+        McpTokenCreated? token = null)
+    {
+        token ??= await CreateTokenAsync(access, userId);
+        var http = CreateClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        var transport = new HttpClientTransport(
+            new HttpClientTransportOptions
+            {
+                Endpoint = new Uri("https://localhost/mcp"),
+                TransportMode = HttpTransportMode.StreamableHttp
+            },
+            http,
+            ownsHttpClient: true);
+        return new TestAssistant(await McpClient.CreateAsync(transport), token);
     }
 
     protected override void Dispose(bool disposing)
@@ -73,4 +206,86 @@ internal class McpTestHost : WebApplicationFactory<Program>
             // A file that is still open stays in the temporary folder.
         }
     }
+}
+
+/// <summary>A clock that a test can move forward.</summary>
+internal sealed class TestClock : TimeProvider
+{
+    private TimeSpan _offset;
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + _offset;
+
+    public void Advance(TimeSpan by) => _offset += by;
+}
+
+/// <summary>Keeps what the application logs.</summary>
+internal sealed class TestLog : ILoggerProvider, ILogger
+{
+    private readonly List<string> _lines = [];
+
+    public string Text
+    {
+        get
+        {
+            lock (_lines)
+                return string.Join("\n", _lines);
+        }
+    }
+
+    public ILogger CreateLogger(string categoryName) => this;
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        lock (_lines)
+            _lines.Add($"{logLevel}: {formatter(state, exception)} {exception}");
+    }
+
+    public void Dispose()
+    {
+    }
+}
+
+internal sealed record ToolReply(bool IsError, string Text)
+{
+    public JsonElement Json { get; } = JsonDocument.Parse(Text).RootElement;
+    public string? Code => IsError ? Json.GetProperty("code").GetString() : null;
+    public string? Message => IsError ? Json.GetProperty("message").GetString() : null;
+}
+
+internal sealed class TestAssistant(McpClient client, McpTokenCreated token) : IAsyncDisposable
+{
+    public McpClient Client => client;
+    public Guid TokenId => token.TokenId;
+
+    public async Task<IReadOnlyList<string>> ListToolNamesAsync() =>
+        (await client.ListToolsAsync()).Select(x => x.Name).ToList();
+
+    public async Task<ToolReply> CallAsync(string tool, object? arguments = null, CancellationToken ct = default)
+    {
+        var values = arguments is null
+            ? []
+            : JsonSerializer.SerializeToElement(arguments).EnumerateObject()
+                .ToDictionary(x => x.Name, x => (object?)x.Value.Clone());
+        var result = await client.CallToolAsync(tool, values, cancellationToken: ct);
+        var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content));
+        Assert.Null(result.StructuredContent);
+        return new ToolReply(result.IsError == true, text.Text);
+    }
+
+    /// <summary>Calls a tool that must succeed.</summary>
+    public async Task<JsonElement> GetAsync(string tool, object? arguments = null)
+    {
+        var reply = await CallAsync(tool, arguments);
+        Assert.False(reply.IsError, reply.Text);
+        return reply.Json;
+    }
+
+    public ValueTask DisposeAsync() => client.DisposeAsync();
 }

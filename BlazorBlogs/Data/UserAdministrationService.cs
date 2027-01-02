@@ -82,6 +82,28 @@ public sealed class UserAdministrationService(IServiceScopeFactory scopes)
             await IsLastAdministratorAsync(users, user.Id));
     }
 
+    /// <summary>
+    /// True if the user has the role and can sign in, read from the database. A sign-in
+    /// cookie still says "administrator" for a while after the role is taken away.
+    /// </summary>
+    public async Task<bool> IsActiveAdministratorAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(userId))
+            return false;
+
+        await using var scope = scopes.CreateAsyncScope();
+        var users = GetUserManager(scope);
+
+        var user = await users.FindByIdAsync(userId);
+        return user is not null
+            && user.EmailConfirmed
+            && !await users.IsLockedOutAsync(user)
+            && await users.IsInRoleAsync(user, AdministratorsRole);
+    }
+
     /// <param name="password">Null creates an account without a password.</param>
     public async Task<UserChangeResult> CreateAsync(
         string userName,
