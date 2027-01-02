@@ -3,12 +3,11 @@
 @using BlazorBlogs.Data;
 @using BlazorBlogs.Data.Models;
 @using Microsoft.AspNetCore.Identity;
-@inject UserManager<ApplicationUser> _UserManager
 @inject RoleManager<IdentityRole> _RoleManager
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IConfiguration _configuration
 @inject DisqusState DisqusState
-@inject NewsletterSubscriptionService NewsletterSubscriptions
+@inject UserAdministrationService UserAdministration
 @inherits OwningComponentBase<BlogsService>
 
 <div class="bb-page-header">
@@ -232,6 +231,9 @@
 
     void AddNewUser()
     {
+        // Clear the message of an earlier popup
+        strError = "";
+
         // Make new user
         objUser = new ApplicationUser();
         objUser.PasswordHash = "*****";
@@ -245,131 +247,48 @@
 
     async Task SaveUser()
     {
+        strError = "";
+
         try
         {
-            // Is this an existing user?
-            if (objUser.Id != "")
+            var isNewUser = objUser.Id == "";
+
+            // For an existing user, only pass on a choice that was changed here,
+            // so that an unsubscribe since the popup was opened is kept
+            var selectedNewsletterSubscriber = Convert.ToBoolean(NewsletterSubscriber);
+            var newsletterChanged = isNewUser || selectedNewsletterSubscriber != loadedNewsletterSubscriber;
+
+            var values = new UserPatch(
+                objUser.Email,
+                objUser.DisplayName,
+                Convert.ToBoolean(EmailConfirmed),
+                newsletterChanged ? selectedNewsletterSubscriber : null,
+                CurrentUserRole == ADMINISTRATION_ROLE);
+
+            var result = isNewUser
+                ? await UserAdministration.CreateAsync(objUser.UserName, values, objUser.PasswordHash ?? "")
+                : await UserAdministration.UpdateAsync(objUser.Id, values);
+
+            if (!result.Succeeded)
             {
-                // Get the user
-                var user = await _UserManager.FindByIdAsync(objUser.Id);
-
-                // Update Email
-                user.Email = objUser.Email;
-
-                // Update DisplayName
-                user.DisplayName = objUser.DisplayName;
-
-                // Set Email Confirmed
-                user.EmailConfirmed = Convert.ToBoolean(EmailConfirmed);
-
-                var selectedNewsletterSubscriber = Convert.ToBoolean(NewsletterSubscriber);
-                var newsletterChanged = selectedNewsletterSubscriber != loadedNewsletterSubscriber;
-                if (newsletterChanged)
-                {
-                    user.NewsletterSubscriber = selectedNewsletterSubscriber;
-                }
-
-                // Update the user
-                await _UserManager.UpdateAsync(user);
-                if (newsletterChanged)
-                {
-                    await NewsletterSubscriptions.LogSourceAsync(
-                        user.Id,
-                        "Admin",
-                        selectedNewsletterSubscriber);
-                }
-
-                // Only update password if the current value
-                // is not the default value
-                if (objUser.PasswordHash != "*****")
-                {
-                    var resetToken = await _UserManager.GeneratePasswordResetTokenAsync(user);
-                    var passworduser = await _UserManager.ResetPasswordAsync(user, resetToken, objUser.PasswordHash);
-
-                    if (!passworduser.Succeeded)
-                    {
-                        if (passworduser.Errors.FirstOrDefault() != null)
-                        {
-                            strError = passworduser.Errors.FirstOrDefault().Description;
-                        }
-                        else
-                        {
-                            strError = "Pasword error";
-                        }
-
-                        // Keep the popup opened
-                        return;
-                    }
-                }
-
-                // Handle Roles
-
-                // Is user in administrator role?
-                var UserResult = await _UserManager.IsInRoleAsync(user, ADMINISTRATION_ROLE);
-
-                // Is Administrator role selected but user is not an Administrator?
-                if ((CurrentUserRole == ADMINISTRATION_ROLE) & (!UserResult))
-                {
-                    // Put admin in Administrator role
-                    await _UserManager.AddToRoleAsync(user, ADMINISTRATION_ROLE);
-                }
-                else
-                {
-                    // Is Administrator role not selected but user is an Administrator?
-                    if ((CurrentUserRole != ADMINISTRATION_ROLE) & (UserResult))
-                    {
-                        // Remove user from Administrator role
-                        await _UserManager.RemoveFromRoleAsync(user, ADMINISTRATION_ROLE);
-                    }
-                }
+                // Keep the popup opened
+                strError = result.Applied.Count == 0
+                    ? result.Error
+                    : $"{result.Error} Already saved: {string.Join(", ", result.Applied)}.";
+                return;
             }
-            else
+
+            // Only update password if the current value
+            // is not the default value
+            if (!isNewUser && objUser.PasswordHash != "*****")
             {
-                // Insert new user
+                var passwordResult = await UserAdministration.SetPasswordAsync(objUser.Id, objUser.PasswordHash ?? "");
 
-                var NewUser =
-                    new ApplicationUser
-                    {
-                        UserName = objUser.UserName,
-                        DisplayName = objUser.DisplayName,
-                        Email = objUser.Email
-                    };
-
-                NewUser.EmailConfirmed = Convert.ToBoolean(EmailConfirmed);
-                NewUser.NewsletterSubscriber = Convert.ToBoolean(NewsletterSubscriber);
-
-                var CreateResult = await _UserManager.CreateAsync(NewUser, objUser.PasswordHash);
-
-                if (!CreateResult.Succeeded)
+                if (!passwordResult.Succeeded)
                 {
-                    if (CreateResult.Errors.FirstOrDefault() != null)
-                    {
-                        strError = CreateResult.Errors.FirstOrDefault().Description;
-                    }
-                    else
-                    {
-                        strError = "Create error";
-                    }
-
                     // Keep the popup opened
+                    strError = $"{passwordResult.Error} The password was not changed. The other changes are saved.";
                     return;
-                }
-                else
-                {
-                    if (NewUser.NewsletterSubscriber)
-                    {
-                        await NewsletterSubscriptions.LogSourceAsync(
-                            NewUser.Id,
-                            "Admin",
-                            true);
-                    }
-
-                    // Handle Roles
-                    if (CurrentUserRole == ADMINISTRATION_ROLE)
-                    {
-                        // Put admin in Administrator role
-                        await _UserManager.AddToRoleAsync(NewUser, ADMINISTRATION_ROLE);
-                    }
                 }
             }
 
@@ -391,42 +310,18 @@
         // as the current user
         objUser = _IdentityUser;
 
+        // Clear the message of an earlier popup
+        strError = "";
+
         // Get the user
-        var user = await _UserManager.FindByIdAsync(objUser.Id);
+        var details = await UserAdministration.GetAsync(objUser.Id);
 
-        if (user != null)
+        if (details != null)
         {
-            // Is user in administrator role?
-            var UserResult = await _UserManager.IsInRoleAsync(user, ADMINISTRATION_ROLE);
-
-            if (UserResult)
-            {
-                CurrentUserRole = ADMINISTRATION_ROLE;
-            }
-            else
-            {
-                CurrentUserRole = "Users";
-            }
-
-            if (user.EmailConfirmed)
-            {
-                EmailConfirmed = "True";
-            }
-            else
-            {
-                EmailConfirmed = "False";
-            }
-
-            if (user.NewsletterSubscriber)
-            {
-                NewsletterSubscriber = "True";
-                loadedNewsletterSubscriber = true;
-            }
-            else
-            {
-                NewsletterSubscriber = "False";
-                loadedNewsletterSubscriber = false;
-            }
+            CurrentUserRole = details.User.IsAdministrator ? ADMINISTRATION_ROLE : "Users";
+            EmailConfirmed = details.User.EmailConfirmed ? "True" : "False";
+            NewsletterSubscriber = details.User.NewsletterSubscriber ? "True" : "False";
+            loadedNewsletterSubscriber = details.User.NewsletterSubscriber;
         }
 
         // Open the Popup
@@ -435,19 +330,29 @@
 
     async Task DeleteUser()
     {
-        // Close the Popup
-        ShowPopup = false;
+        strError = "";
 
-        // Get the user
-        var user = await _UserManager.FindByIdAsync(objUser.Id);
-        if (user != null)
+        try
         {
-            // Delete the user
-            await _UserManager.DeleteAsync(user);
-        }
+            var result = await UserAdministration.DeleteAsync(objUser.Id);
 
-        // Refresh Users
-        await GetUsers();
+            if (!result.Succeeded)
+            {
+                // Keep the popup opened
+                strError = result.Error;
+                return;
+            }
+
+            // Close the Popup
+            ShowPopup = false;
+
+            // Refresh Users
+            await GetUsers();
+        }
+        catch (Exception ex)
+        {
+            strError = ex.GetBaseException().Message;
+        }
     }
 
     // Search
